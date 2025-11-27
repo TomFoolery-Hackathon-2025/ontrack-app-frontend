@@ -61,7 +61,8 @@ export const getDepartures = async (station: Station): Promise<Departure[]> => {
 
     // 3. Fetch Departures
     console.log(`[Realtime] Fetching departures for API ID: ${apiId}`);
-    const depRes = await fetch(`${API_BASE}/stops/${apiId}/departures?duration=60&results=10`);
+    const depRes = await fetch(`${API_BASE}/stops/${apiId}/departures?duration=600&results=10`);
+    console.log(`[Realtime] Departures response:`, depRes);
     if (!depRes.ok) {
         console.error(`[Realtime] Departures fetch failed: ${depRes.status}`);
         return [];

@@ -5,7 +5,10 @@ import ChatAssistant from './components/ChatAssistant';
 import { fetchAllStations, fetchAllRoutes, fetchRoutePath } from './services/sparqlService';
 import { Station, Route, LiveVehicle } from './types';
 
+import SparqlQueryView from './components/SparqlQueryView';
+
 function App() {
+  const [view, setView] = useState<'map' | 'sparql'>('map');
   const [stations, setStations] = useState<Station[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
   const [activeRoute, setActiveRoute] = useState<Route | null>(null);
@@ -111,25 +114,33 @@ function App() {
         onReset={handleReset}
         selectedStation={selectedStation}
         stationRoutes={stationRoutes}
+        currentView={view}
+        onViewChange={setView}
       />
 
-      {/* Main Map Area */}
+      {/* Main Content Area */}
       <div className="absolute inset-0 z-0">
-        <TransportMap 
-            stations={activeRoute ? routePath : stations} 
-            activeRoute={activeRoute}
-            routePath={routePath}
-            vehicles={liveVehicles}
-            onStationClick={handleStationClick}
-            onMapChange={handleMapChange}
-        />
+        {view === 'map' ? (
+          <TransportMap 
+              stations={activeRoute ? routePath : stations} 
+              activeRoute={activeRoute}
+              routePath={routePath}
+              vehicles={liveVehicles}
+              onStationClick={handleStationClick}
+              onMapChange={handleMapChange}
+          />
+        ) : (
+          <div className="w-full h-full pl-80"> {/* Add padding for sidebar */}
+            <SparqlQueryView />
+          </div>
+        )}
       </div>
 
-      {/* AI Assistant */}
-      <ChatAssistant routes={routes} stations={stations} />
+      {/* AI Assistant - Only show on map view for now or keep it? Let's keep it but maybe hide if it overlaps */}
+      {view === 'map' && <ChatAssistant routes={routes} stations={stations} />}
 
       {/* Info Warning for Mixed Content (Dev only) */}
-      <div className="absolute top-0 right-0 p-2 opacity-50 hover:opacity-100 transition-opacity">
+      <div className="absolute top-0 right-0 p-2 opacity-50 hover:opacity-100 transition-opacity pointer-events-none">
         <span className="text-[10px] text-yellow-500 bg-black/50 px-2 py-1 rounded">
             ⚠ Ensure HTTP allowed for 10.1.196.117
         </span>

@@ -25,6 +25,10 @@ async function querySparql(query: string): Promise<SparqlResponse> {
   }
 }
 
+export const executeCustomQuery = async (query: string): Promise<SparqlResponse> => {
+    return querySparql(query);
+};
+
 export const fetchAllStations = async (): Promise<Station[]> => {
   const query = `
     PREFIX ex: <http://example.org/gtfs-de/>

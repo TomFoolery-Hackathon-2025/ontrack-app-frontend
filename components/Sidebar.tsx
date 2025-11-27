@@ -9,6 +9,8 @@ interface SidebarProps {
   onReset: () => void;
   selectedStation: Station | null;
   stationRoutes?: Route[];
+  currentView: 'map' | 'sparql';
+  onViewChange: (view: 'map' | 'sparql') => void;
 }
 
 const Sidebar: React.FC<SidebarProps> = ({ 
@@ -17,7 +19,9 @@ const Sidebar: React.FC<SidebarProps> = ({
   onSelectRoute, 
   onReset,
   selectedStation,
-  stationRoutes = []
+  stationRoutes = [],
+  currentView,
+  onViewChange
 }) => {
   const [departures, setDepartures] = useState<Departure[]>([]);
   const [loadingDepartures, setLoadingDepartures] = useState(false);
@@ -59,6 +63,30 @@ const Sidebar: React.FC<SidebarProps> = ({
             TransGraph
         </h1>
         <p className="text-xs text-slate-400 mt-1">Knowledge Graph Dashboard</p>
+        
+        {/* Navigation Tabs */}
+        <div className="flex mt-4 bg-slate-800 rounded-lg p-1 border border-slate-700">
+            <button 
+                onClick={() => onViewChange('map')}
+                className={`flex-1 py-1.5 text-xs font-bold rounded-md transition-all ${
+                    currentView === 'map' 
+                    ? 'bg-blue-600 text-white shadow-sm' 
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-700/50'
+                }`}
+            >
+                Map View
+            </button>
+            <button 
+                onClick={() => onViewChange('sparql')}
+                className={`flex-1 py-1.5 text-xs font-bold rounded-md transition-all ${
+                    currentView === 'sparql' 
+                    ? 'bg-teal-600 text-white shadow-sm' 
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-700/50'
+                }`}
+            >
+                SPARQL
+            </button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
