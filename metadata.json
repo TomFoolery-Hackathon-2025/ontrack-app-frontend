@@ -1,0 +1,5 @@
+{
+  "name": "TransGraph",
+  "description": "A Semantic Knowledge Graph Dashboard for Public Transport. Visualizes GTFS data via SPARQL and provides AI-powered insights.",
+  "requestFramePermissions": []
+}

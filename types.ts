@@ -1,0 +1,57 @@
+export interface Station {
+  id: string;
+  uri: string;
+  name: string;
+  lat: number;
+  lng: number;
+  importance?: number;
+}
+
+export interface Route {
+  id: string;
+  uri: string;
+  name: string;
+  shortName: string;
+  color?: string;
+  textColor?: string;
+  type?: string;
+}
+
+export interface RouteStation {
+  routeUri: string;
+  stationUri: string;
+  index: number;
+}
+
+export interface SparqlBinding {
+  [key: string]: {
+    type: string;
+    value: string;
+    datatype?: string;
+  };
+}
+
+export interface SparqlResponse {
+  head: {
+    vars: string[];
+  };
+  results: {
+    bindings: SparqlBinding[];
+  };
+}
+
+export interface LiveVehicle {
+  id: string;
+  routeId: string;
+  lat: number;
+  lng: number;
+  heading: number;
+  status: 'On Time' | 'Delayed' | 'Stopped';
+}
+
+export interface Bounds {
+  north: number;
+  south: number;
+  east: number;
+  west: number;
+}
