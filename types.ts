@@ -55,3 +55,12 @@ export interface Bounds {
   east: number;
   west: number;
 }
+
+export interface Departure {
+  line: string;
+  direction: string;
+  time: string; // ISO string or relative time
+  delay: number; // in minutes
+  platform?: string;
+  type?: string; // 'bus', 'subway', 'train' etc
+}

@@ -40,18 +40,7 @@ function App() {
         const path = await fetchRoutePath(activeRoute.uri);
         setRoutePath(path);
         
-        // Setup Live Vehicle Simulation for this route
-        if (path.length > 1) {
-            // Put a vehicle at the start
-            setLiveVehicles([{
-                id: `veh-${activeRoute.id}`,
-                routeId: activeRoute.id,
-                lat: path[0].lat,
-                lng: path[0].lng,
-                heading: 0,
-                status: 'On Time'
-            }]);
-        }
+        // Simulation service will handle vehicle creation
       };
       loadRoutePath();
     } else {
@@ -65,21 +54,12 @@ function App() {
     if (!activeRoute || routePath.length < 2) return;
 
     const interval = setInterval(() => {
-        setLiveVehicles(prev => {
-            return prev.map(v => {
-                // Find next target station index based on rough proximity or stored index
-                // For simplicity, we just lerp between stations in a cycle
-                // This is a "Visual Simulation" as requested for the dashboard demo
-                
-                // Simple logic: jitter the position slightly to simulate movement for the hackathon demo
-                // A real implementation would interpolate between current station and next station
-                const newLat = v.lat + (Math.random() - 0.5) * 0.001;
-                const newLng = v.lng + (Math.random() - 0.5) * 0.001;
-                
-                return { ...v, lat: newLat, lng: newLng };
-            });
+        // Use the simulation service to calculate vehicle positions
+        import('./services/simulationService').then(m => {
+            const vehicles = m.simulateVehicles(activeRoute, routePath);
+            setLiveVehicles(vehicles);
         });
-    }, 2000);
+    }, 1000); // Update every second for smooth animation
 
     return () => clearInterval(interval);
   }, [activeRoute, routePath]);

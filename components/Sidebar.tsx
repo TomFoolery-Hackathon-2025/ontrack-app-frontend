@@ -1,5 +1,6 @@
-import React from 'react';
-import { Route, Station } from '../types';
+import React, { useEffect, useState } from 'react';
+import { Route, Station, Departure } from '../types';
+import { getDepartures } from '../services/realtimeService';
 
 interface SidebarProps {
   routes: Route[];
@@ -18,6 +19,39 @@ const Sidebar: React.FC<SidebarProps> = ({
   selectedStation,
   stationRoutes = []
 }) => {
+  const [departures, setDepartures] = useState<Departure[]>([]);
+  const [loadingDepartures, setLoadingDepartures] = useState(false);
+
+  useEffect(() => {
+    if (selectedStation) {
+        setLoadingDepartures(true);
+        getDepartures(selectedStation).then(deps => {
+            setDepartures(deps);
+            setLoadingDepartures(false);
+        });
+
+        // Auto-refresh every minute
+        const interval = setInterval(() => {
+            getDepartures(selectedStation).then(setDepartures);
+        }, 60000);
+
+        return () => clearInterval(interval);
+    } else {
+        setDepartures([]);
+    }
+  }, [selectedStation]);
+
+  const formatTime = (isoString: string) => {
+    const date = new Date(isoString);
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  };
+
+  const getDelayColor = (delay: number) => {
+    if (delay > 5) return 'text-red-500';
+    if (delay > 0) return 'text-orange-400';
+    return 'text-green-400';
+  };
+
   return (
     <div className="absolute left-4 top-4 bottom-4 w-80 bg-slate-900/90 backdrop-blur-md border border-slate-700 rounded-xl flex flex-col shadow-2xl overflow-hidden z-10 transition-all">
       <div className="p-5 border-b border-slate-700 bg-slate-800/50">
@@ -71,17 +105,41 @@ const Sidebar: React.FC<SidebarProps> = ({
                     </div>
                 </div>
 
+                {/* Real-time Departures */}
                 <div className="mt-4 pt-3 border-t border-slate-700">
-                    <p className="text-xs text-slate-400">Real-time Arrivals</p>
-                    <div className="mt-2 space-y-2">
-                        <div className="flex justify-between text-sm">
-                            <span className="text-blue-400 font-medium">U35</span>
-                            <span>2 min</span>
-                        </div>
-                        <div className="flex justify-between text-sm">
-                            <span className="text-orange-400 font-medium">BUS 101</span>
-                            <span>5 min</span>
-                        </div>
+                    <div className="flex justify-between items-center mb-2">
+                        <p className="text-xs text-slate-400">Live Departures</p>
+                        {loadingDepartures && <span className="text-[10px] text-blue-400 animate-pulse">Updating...</span>}
+                    </div>
+                    
+                    <div className="mt-2 space-y-2 max-h-60 overflow-y-auto pr-1 custom-scrollbar">
+                        {departures.length > 0 ? departures.map((dep, idx) => (
+                            <div key={idx} className="flex justify-between items-center text-sm bg-slate-700/30 p-2 rounded border border-slate-700/50">
+                                <div className="flex items-center space-x-2 overflow-hidden">
+                                    <span className="font-bold text-white bg-slate-600 px-1.5 py-0.5 rounded text-xs min-w-[2.5em] text-center">
+                                        {dep.line}
+                                    </span>
+                                    <span className="text-slate-300 truncate text-xs" title={dep.direction}>
+                                        {dep.direction}
+                                    </span>
+                                </div>
+                                <div className="text-right min-w-[60px]">
+                                    <div className="text-white font-mono text-xs">{formatTime(dep.time)}</div>
+                                    {dep.delay !== 0 && (
+                                        <div className={`text-[10px] font-bold ${getDelayColor(dep.delay)}`}>
+                                            {dep.delay > 0 ? `+${dep.delay}` : dep.delay} min
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )) : (
+                            <div className="text-xs text-slate-500 text-center py-2">
+                                {loadingDepartures ? 'Loading live data...' : 'No departures found'}
+                            </div>
+                        )}
+                    </div>
+                    <div className="mt-2 text-[10px] text-slate-600 text-center">
+                        Data provided by Deutsche Bahn API
                     </div>
                 </div>
              </div>
