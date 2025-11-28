@@ -1,6 +1,6 @@
 import { Station, Route, RouteStation, SparqlResponse } from '../types';
 
-const SPARQL_ENDPOINT = 'http://localhost:3030/gtfs/query';
+const SPARQL_ENDPOINT = 'https://knowledge-graph.tail8597fd.ts.net/gtfs/query';
 
 // Helper to handle the fetch
 export async function executeQuery(query: string): Promise<SparqlResponse> {
