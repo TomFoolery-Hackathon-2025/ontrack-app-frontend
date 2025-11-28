@@ -22,7 +22,7 @@ WHERE {
 }
 `;
 
-const url = 'http://localhost:3030/gtfs/query?query=' + encodeURIComponent(query) + '&output=json';
+const url = 'https://knowledge-graph.tail8597fd.ts.net/gtfs/query?query=' + encodeURIComponent(query) + '&output=json';
 
 fetch(url)
   .then(res => res.json())
