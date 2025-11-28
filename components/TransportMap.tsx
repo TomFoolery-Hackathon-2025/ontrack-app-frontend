@@ -9,6 +9,7 @@ interface TransportMapProps {
   vehicles: LiveVehicle[];
   onStationClick: (station: Station) => void;
   onMapChange?: (bounds: { north: number, south: number, east: number, west: number }, zoom: number) => void;
+  selectedStation: Station | null;
 }
 
 declare global {
@@ -55,13 +56,27 @@ const MapDirectionsRenderer = ({ path, color }: { path: Station[], color: string
   return null;
 };
 
+const MapStationFocuser = ({ station }: { station: Station | null }) => {
+    const map = useMap();
+    
+    useEffect(() => {
+        if (!map || !station) return;
+
+        map.panTo({ lat: station.lat, lng: station.lng });
+        map.setZoom(14); // Zoom in on the station
+    }, [map, station]);
+
+    return null;
+};
+
 const TransportMap: React.FC<TransportMapProps> = ({ 
   stations, 
   activeRoute, 
   routePath, 
   vehicles, 
   onStationClick,
-  onMapChange
+  onMapChange,
+  selectedStation
 }) => {
   
   // Calculate center based on stations or default to Heilbronn/Germany area
@@ -87,6 +102,9 @@ const TransportMap: React.FC<TransportMapProps> = ({
     if (activeRoute) return stations;
 
     return stations.filter(s => {
+        // Always show selected station
+        if (selectedStation && s.uri === selectedStation.uri) return true;
+
         // 1. Bounds Check (Viewport Filtering)
         if (bounds) {
             const { north, south, east, west } = bounds;
@@ -106,7 +124,7 @@ const TransportMap: React.FC<TransportMapProps> = ({
         if (zoom < 14) return importance >= 5;
         return true;
     });
-  }, [stations, zoom, bounds, activeRoute]);
+  }, [stations, zoom, bounds, activeRoute, selectedStation]);
 
   // If no key is provided, show a warning
   if (!GOOGLE_MAPS_API_KEY) {
@@ -157,7 +175,13 @@ const TransportMap: React.FC<TransportMapProps> = ({
         }}
       >
         {/* Render Route Path Polyline */}
-        <MapDirectionsRenderer path={routePath} color={activeRoute?.color || '#0065BD'} />
+        <MapDirectionsRenderer 
+            path={routePath} 
+            color={activeRoute?.shortName.startsWith('ICE') ? '#ef4444' : (activeRoute?.color || '#0065BD')} 
+        />
+        
+        {/* Focus on Selected Station */}
+        <MapStationFocuser station={selectedStation} />
 
         {/* Render Stations */}
         {filteredStations.map(station => (
@@ -165,11 +189,13 @@ const TransportMap: React.FC<TransportMapProps> = ({
             key={station.uri}
             position={{ lat: station.lat, lng: station.lng }}
             onClick={() => onStationClick(station)}
+            zIndex={selectedStation?.uri === station.uri ? 100 : 1}
           >
             <div className={`
                 group relative flex items-center justify-center 
-                ${activeRoute ? 'w-2 h-2' : 'w-3 h-3'} 
-                rounded-full bg-white border border-gray-500 hover:scale-150 transition-transform cursor-pointer
+                ${selectedStation?.uri === station.uri ? 'w-6 h-6 bg-red-500 border-white border-2 shadow-xl animate-bounce' : 
+                  activeRoute ? 'w-2 h-2 bg-white border-gray-500' : 'w-3 h-3 bg-white border-gray-500'} 
+                rounded-full hover:scale-150 transition-transform cursor-pointer
             `}>
                 <div className="absolute bottom-full mb-2 hidden group-hover:block bg-black text-white text-xs px-2 py-1 rounded whitespace-nowrap z-50">
                     {station.name}

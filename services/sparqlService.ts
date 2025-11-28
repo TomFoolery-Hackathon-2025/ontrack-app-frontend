@@ -3,7 +3,7 @@ import { Station, Route, RouteStation, SparqlResponse } from '../types';
 const SPARQL_ENDPOINT = 'http://localhost:3030/gtfs/query';
 
 // Helper to handle the fetch
-async function querySparql(query: string): Promise<SparqlResponse> {
+export async function executeQuery(query: string): Promise<SparqlResponse> {
   const url = `${SPARQL_ENDPOINT}?query=${encodeURIComponent(query)}&output=json`;
   
   try {
@@ -26,7 +26,7 @@ async function querySparql(query: string): Promise<SparqlResponse> {
 }
 
 export const executeCustomQuery = async (query: string): Promise<SparqlResponse> => {
-    return querySparql(query);
+    return executeQuery(query);
 };
 
 export const fetchAllStations = async (): Promise<Station[]> => {
@@ -49,7 +49,7 @@ export const fetchAllStations = async (): Promise<Station[]> => {
   `;
 
   try {
-    const data = await querySparql(query);
+    const data = await executeQuery(query);
     return data.results.bindings.map(b => ({
       uri: b.station.value,
       id: b.id?.value || b.station.value,
@@ -83,7 +83,7 @@ export const fetchAllRoutes = async (): Promise<Route[]> => {
   `;
 
   try {
-    const data = await querySparql(query);
+    const data = await executeQuery(query);
     return data.results.bindings.map(b => ({
       uri: b.route.value,
       id: b.id?.value || 'unknown',
@@ -119,7 +119,7 @@ export const fetchRoutePath = async (routeUri: string): Promise<Station[]> => {
   `;
 
   try {
-    const data = await querySparql(query);
+    const data = await executeQuery(query);
     return data.results.bindings.map(b => ({
       uri: b.station.value,
       id: b.station.value, // simplify for path
@@ -173,7 +173,7 @@ export const fetchStationsInBounds = async (
 
   const promise = (async () => {
     try {
-        const data = await querySparql(query);
+        const data = await executeQuery(query);
         return data.results.bindings.map(b => ({
         uri: b.station.value,
         id: b.id?.value || b.station.value,
@@ -215,7 +215,7 @@ export const fetchRoutesForStation = async (stationUri: string): Promise<Route[]
   `;
 
   try {
-    const data = await querySparql(query);
+    const data = await executeQuery(query);
     return data.results.bindings.map(b => ({
       uri: b.route.value,
       id: b.id?.value || 'unknown',
@@ -253,7 +253,7 @@ export const searchStations = async (queryStr: string): Promise<Station[]> => {
   `;
 
   try {
-    const data = await querySparql(query);
+    const data = await executeQuery(query);
     return data.results.bindings.map(b => ({
       uri: b.station.value,
       id: b.id?.value || b.station.value,

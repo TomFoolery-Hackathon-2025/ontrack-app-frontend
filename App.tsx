@@ -6,10 +6,9 @@ import { fetchAllStations, fetchAllRoutes, fetchRoutePath } from './services/spa
 import { Station, Route, LiveVehicle } from './types';
 
 import SparqlQueryView from './components/SparqlQueryView';
-import JourneyPlanner from './components/JourneyPlanner';
 
 function App() {
-  const [view, setView] = useState<'map' | 'sparql' | 'journey'>('map');
+  const [view, setView] = useState<'map' | 'sparql'>('map');
   const [stations, setStations] = useState<Station[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
   const [activeRoute, setActiveRoute] = useState<Route | null>(null);
@@ -112,6 +111,7 @@ function App() {
         routes={routes} 
         activeRoute={activeRoute} 
         onSelectRoute={setActiveRoute}
+        onSelectStation={handleStationClick}
         onReset={handleReset}
         selectedStation={selectedStation}
         stationRoutes={stationRoutes}
@@ -129,16 +129,12 @@ function App() {
               vehicles={liveVehicles}
               onStationClick={handleStationClick}
               onMapChange={handleMapChange}
+              selectedStation={selectedStation}
           />
         )}
         {view === 'sparql' && (
           <div className="w-full h-full pl-80">
             <SparqlQueryView />
-          </div>
-        )}
-        {view === 'journey' && (
-          <div className="w-full h-full pl-80">
-            <JourneyPlanner />
           </div>
         )}
       </div>
