@@ -70,13 +70,14 @@ export const fetchAllRoutes = async (): Promise<Route[]> => {
     PREFIX ex: <http://example.org/gtfs-de/>
     PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 
-    SELECT ?route ?id ?name ?shortName ?color ?textColor
+    SELECT ?route ?id ?name ?shortName ?color ?textColor ?type
     WHERE {
       ?route a ex:Route ;
              rdfs:label ?name .
       OPTIONAL { ?route ex:gtfsId ?id }
       OPTIONAL { ?route ex:routeColor ?color }
       OPTIONAL { ?route ex:routeTextColor ?textColor }
+      OPTIONAL { ?route ex:routeType ?type }
     }
     LIMIT 50
   `;
@@ -89,7 +90,8 @@ export const fetchAllRoutes = async (): Promise<Route[]> => {
       name: b.name.value,
       shortName: b.name.value, // Sometimes shortname is label
       color: b.color ? `#${b.color.value}` : '#0065BD',
-      textColor: b.textColor ? `#${b.textColor.value}` : '#FFFFFF'
+      textColor: b.textColor ? `#${b.textColor.value}` : '#FFFFFF',
+      type: b.type ? b.type.value : undefined
     }));
   } catch (e) {
     console.error("Failed to fetch routes", e);
@@ -197,7 +199,7 @@ export const fetchRoutesForStation = async (stationUri: string): Promise<Route[]
     PREFIX ex: <http://example.org/gtfs-de/>
     PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 
-    SELECT DISTINCT ?route ?id ?name ?shortName ?color ?textColor
+    SELECT DISTINCT ?route ?id ?name ?shortName ?color ?textColor ?type
     WHERE {
       ?rs a ex:RouteStation ;
           ex:station <${stationUri}> ;
@@ -207,6 +209,7 @@ export const fetchRoutesForStation = async (stationUri: string): Promise<Route[]
       OPTIONAL { ?route ex:gtfsId ?id }
       OPTIONAL { ?route ex:routeColor ?color }
       OPTIONAL { ?route ex:routeTextColor ?textColor }
+      OPTIONAL { ?route ex:routeType ?type }
     }
     LIMIT 50
   `;
@@ -219,10 +222,47 @@ export const fetchRoutesForStation = async (stationUri: string): Promise<Route[]
       name: b.name.value,
       shortName: b.name.value,
       color: b.color ? `#${b.color.value}` : '#0065BD',
-      textColor: b.textColor ? `#${b.textColor.value}` : '#FFFFFF'
+      textColor: b.textColor ? `#${b.textColor.value}` : '#FFFFFF',
+      type: b.type ? b.type.value : undefined
     }));
   } catch (e) {
     console.error("Failed to fetch routes for station", e);
+    return [];
+  }
+};
+
+export const searchStations = async (queryStr: string): Promise<Station[]> => {
+  if (!queryStr || queryStr.length < 2) return [];
+
+  const query = `
+    PREFIX ex: <http://example.org/gtfs-de/>
+    PREFIX geo: <http://www.w3.org/2003/01/geo/wgs84_pos#>
+    PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+    SELECT ?station ?id ?name ?lat ?long
+    WHERE {
+      ?station a ex:Station ;
+               rdfs:label ?name ;
+               geo:lat ?lat ;
+               geo:long ?long .
+      OPTIONAL { ?station ex:stationId ?id }
+      
+      FILTER regex(?name, "${queryStr}", "i")
+    }
+    LIMIT 10
+  `;
+
+  try {
+    const data = await querySparql(query);
+    return data.results.bindings.map(b => ({
+      uri: b.station.value,
+      id: b.id?.value || b.station.value,
+      name: b.name.value,
+      lat: parseFloat(b.lat.value),
+      lng: parseFloat(b.long.value)
+    }));
+  } catch (e) {
+    console.error("Failed to search stations", e);
     return [];
   }
 };

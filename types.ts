@@ -64,3 +64,30 @@ export interface Departure {
   platform?: string;
   type?: string; // 'bus', 'subway', 'train' etc
 }
+
+export interface Leg {
+  origin: {
+    id: string;
+    name: string;
+    departure: string;
+  };
+  destination: {
+    id: string;
+    name: string;
+    arrival: string;
+  };
+  departure: string;
+  arrival: string;
+  line?: {
+    name: string;
+    productName: string;
+  };
+}
+
+export interface Journey {
+  legs: Leg[];
+  price?: {
+    amount: number;
+    currency: string;
+  };
+}

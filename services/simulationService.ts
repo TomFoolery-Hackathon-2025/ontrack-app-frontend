@@ -2,7 +2,7 @@ import { Route, Station, LiveVehicle } from '../types';
 
 // Configuration
 const MINUTES_PER_SEGMENT = 3; // Time between stations
-const FREQUENCY_MINUTES = 15; // How often a vehicle starts
+const FREQUENCY_MINUTES = 50; // How often a vehicle starts
 
 export const simulateVehicles = (route: Route, path: Station[]): LiveVehicle[] => {
   if (!path || path.length < 2) return [];

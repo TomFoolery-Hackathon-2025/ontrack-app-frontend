@@ -69,7 +69,7 @@ const TransportMap: React.FC<TransportMapProps> = ({
     if (stations.length > 0) {
       return { lat: stations[0].lat, lng: stations[0].lng };
     }
-    return { lat: 49.1427, lng: 9.2109 }; // Heilbronn
+    return { lat: 51.1657, lng: 10.4515 }; // Germany Center
   }, [stations]);
   
   interface LatLngBoundsLiteral {
@@ -79,7 +79,7 @@ const TransportMap: React.FC<TransportMapProps> = ({
       west: number;
   }
 
-  const [zoom, setZoom] = useState(13);
+  const [zoom, setZoom] = useState(6);
   const [bounds, setBounds] = useState<LatLngBoundsLiteral | null>(null);
 
   const filteredStations = useMemo(() => {
@@ -125,7 +125,7 @@ const TransportMap: React.FC<TransportMapProps> = ({
     <APIProvider apiKey={GOOGLE_MAPS_API_KEY}>
       <Map
         defaultCenter={center}
-        defaultZoom={13}
+        defaultZoom={6}
         onZoomChanged={(ev) => {
             setZoom(ev.detail.zoom);
             if (bounds && onMapChange) onMapChange(bounds, ev.detail.zoom);

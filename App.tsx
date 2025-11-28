@@ -6,9 +6,10 @@ import { fetchAllStations, fetchAllRoutes, fetchRoutePath } from './services/spa
 import { Station, Route, LiveVehicle } from './types';
 
 import SparqlQueryView from './components/SparqlQueryView';
+import JourneyPlanner from './components/JourneyPlanner';
 
 function App() {
-  const [view, setView] = useState<'map' | 'sparql'>('map');
+  const [view, setView] = useState<'map' | 'sparql' | 'journey'>('map');
   const [stations, setStations] = useState<Station[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
   const [activeRoute, setActiveRoute] = useState<Route | null>(null);
@@ -120,7 +121,7 @@ function App() {
 
       {/* Main Content Area */}
       <div className="absolute inset-0 z-0">
-        {view === 'map' ? (
+        {view === 'map' && (
           <TransportMap 
               stations={activeRoute ? routePath : stations} 
               activeRoute={activeRoute}
@@ -129,9 +130,15 @@ function App() {
               onStationClick={handleStationClick}
               onMapChange={handleMapChange}
           />
-        ) : (
-          <div className="w-full h-full pl-80"> {/* Add padding for sidebar */}
+        )}
+        {view === 'sparql' && (
+          <div className="w-full h-full pl-80">
             <SparqlQueryView />
+          </div>
+        )}
+        {view === 'journey' && (
+          <div className="w-full h-full pl-80">
+            <JourneyPlanner />
           </div>
         )}
       </div>
