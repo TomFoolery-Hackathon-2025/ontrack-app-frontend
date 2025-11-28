@@ -47,6 +47,13 @@ export interface LiveVehicle {
   lng: number;
   heading: number;
   status: 'On Time' | 'Delayed' | 'Stopped';
+  // Extended properties from geOps Realtime API
+  lineName?: string | null;
+  lineColor?: string | null;
+  delay?: number | null; // Delay in seconds
+  type?: string; // 'rail', 'bus', 'tram', 'subway', etc.
+  hasRealtime?: boolean;
+  state?: 'DRIVING' | 'BOARDING' | 'JOURNEY_CANCELLED' | null;
 }
 
 export interface Bounds {
@@ -90,4 +97,9 @@ export interface Journey {
     amount: number;
     currency: string;
   };
+}
+
+export interface RouteGeometry {
+  type: 'LineString';
+  coordinates: [number, number][]; // [lng, lat] pairs
 }

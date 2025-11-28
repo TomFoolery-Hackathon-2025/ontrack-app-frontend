@@ -1,0 +1,716 @@
+import { LiveVehicle, Bounds } from '../types';
+
+/**
+ * geOps Realtime WebSocket Service
+ * Connects to the geOps Tracker WebSocket API to receive real-time vehicle positions
+ * 
+ * API Documentation: https://developer.geops.io/apis/realtime
+ * WebSocket API: https://backend.developer.geops.io/tralis-docs/asyncapi_html/
+ */
+
+  const WEBSOCKET_URL = 'wss://api.geops.io/tracker-ws/v1';
+  const PING_INTERVAL = 20000; // Send ping every 20 seconds
+
+  // Performance settings
+  const MAX_VEHICLES_BY_ZOOM: Record<number, number> = {
+    6: 50,    // Country level - very few vehicles
+    7: 75,
+    8: 100,
+    9: 150,
+    10: 200,
+    11: 300,
+    12: 400,
+    13: 500,
+    14: 750,  // City level - more vehicles
+    15: 1000,
+    16: 1500, // Street level - most vehicles
+  };
+  const DEFAULT_MAX_VEHICLES = 200;
+  const UPDATE_INTERVAL_MS = 250; // Update every 250ms (was 100ms) for better performance
+  const BOUNDS_UPDATE_DEBOUNCE_MS = 1000; // Debounce bounds updates
+
+  // Vehicle type priority (higher = more important, shown first)
+  const VEHICLE_PRIORITY: Record<string, number> = {
+    'rail': 100,      // Long-distance trains highest priority
+    'subway': 80,
+    'tram': 60,
+    'bus': 40,
+    'ferry': 50,
+    'coach': 45,
+    'gondola': 30,
+    'funicular': 30,
+  };
+  
+  // Coordinate conversion constants (Web Mercator EPSG:3857 <-> WGS84)
+const EARTH_RADIUS = 6378137;
+const MAX_LATITUDE = 85.051128779806604;
+
+interface TimeInterval {
+  timestamp: number;
+  fraction: number;
+  rotation: number | null;
+}
+
+interface TrajectoryProperties {
+  train_id: string;
+  type: string;
+  state: string | null;
+  delay: number | null;
+  has_realtime: boolean;
+  line: {
+    name: string | null;
+    color: string | null;
+    text_color: string | null;
+  } | null;
+  time_intervals: [number, number, number | null][];
+  route_identifier: string | null;
+}
+
+interface TrackerVehicle {
+  id: string;
+  trainId: string;
+  type: string;
+  lineName: string | null;
+  lineColor: string | null;
+  state: 'DRIVING' | 'BOARDING' | 'JOURNEY_CANCELLED' | null;
+  delay: number | null;
+  hasRealtime: boolean;
+  coordinates: [number, number][]; // [x, y] in Web Mercator
+  timeIntervals: TimeInterval[];
+  routeIdentifier: string | null;
+}
+
+type VehicleUpdateCallback = (vehicles: LiveVehicle[]) => void;
+type ConnectionStateCallback = (connected: boolean) => void;
+
+class GeopsRealtimeService {
+  private ws: WebSocket | null = null;
+  private apiKey: string = '';
+  private pingInterval: NodeJS.Timeout | null = null;
+  private reconnectTimeout: NodeJS.Timeout | null = null;
+  private boundsDebounceTimeout: NodeJS.Timeout | null = null;
+  private vehicles: Map<string, TrackerVehicle> = new Map();
+  private currentBounds: { minX: number; minY: number; maxX: number; maxY: number; zoom: number } | null = null;
+  private previousBounds: { minX: number; minY: number; maxX: number; maxY: number; zoom: number } | null = null;
+  private onVehicleUpdate: VehicleUpdateCallback | null = null;
+  private onConnectionChange: ConnectionStateCallback | null = null;
+  private interpolationInterval: NodeJS.Timeout | null = null;
+  private isConnected: boolean = false;
+  
+  // Route filtering - when set, only show vehicles matching this route's line name
+  private selectedRouteFilter: { lineName?: string; shortName?: string } | null = null;
+
+  /**
+   * Convert longitude to Web Mercator X
+   */
+  private lngToMercatorX(lng: number): number {
+    return lng * (Math.PI * EARTH_RADIUS) / 180;
+  }
+
+  /**
+   * Convert latitude to Web Mercator Y
+   */
+  private latToMercatorY(lat: number): number {
+    const latRad = Math.max(Math.min(lat, MAX_LATITUDE), -MAX_LATITUDE) * Math.PI / 180;
+    return Math.log(Math.tan(Math.PI / 4 + latRad / 2)) * EARTH_RADIUS;
+  }
+
+  /**
+   * Convert Web Mercator X to longitude
+   */
+  private mercatorXToLng(x: number): number {
+    return (x / (Math.PI * EARTH_RADIUS)) * 180;
+  }
+
+  /**
+   * Convert Web Mercator Y to latitude
+   */
+  private mercatorYToLat(y: number): number {
+    const latRad = 2 * Math.atan(Math.exp(y / EARTH_RADIUS)) - Math.PI / 2;
+    return latRad * 180 / Math.PI;
+  }
+
+  /**
+   * Convert WGS84 bounds to Web Mercator
+   */
+  private boundsToMercator(bounds: Bounds): { minX: number; minY: number; maxX: number; maxY: number } {
+    return {
+      minX: this.lngToMercatorX(bounds.west),
+      minY: this.latToMercatorY(bounds.south),
+      maxX: this.lngToMercatorX(bounds.east),
+      maxY: this.latToMercatorY(bounds.north)
+    };
+  }
+
+  /**
+   * Interpolate position along a LineString based on time intervals
+   */
+  private interpolatePosition(vehicle: TrackerVehicle): { lat: number; lng: number; heading: number } | null {
+    if (!vehicle.coordinates || vehicle.coordinates.length < 2) return null;
+    if (!vehicle.timeIntervals || vehicle.timeIntervals.length < 2) return null;
+
+    const now = Date.now();
+    const intervals = vehicle.timeIntervals;
+
+    // Find the relevant time interval
+    let startIdx = -1;
+    for (let i = 0; i < intervals.length - 1; i++) {
+      if (now >= intervals[i].timestamp && now < intervals[i + 1].timestamp) {
+        startIdx = i;
+        break;
+      }
+    }
+
+    // If we're past all intervals, vehicle should be hidden or at last position
+    if (startIdx === -1) {
+      if (now >= intervals[intervals.length - 1].timestamp) {
+        // Past the last interval - don't show
+        return null;
+      }
+      // Before the first interval - show at first position
+      const [x, y] = vehicle.coordinates[0];
+      return {
+        lat: this.mercatorYToLat(y),
+        lng: this.mercatorXToLng(x),
+        heading: intervals[0].rotation ?? 0
+      };
+    }
+
+    // Linear interpolation between two time intervals
+    const t0 = intervals[startIdx];
+    const t1 = intervals[startIdx + 1];
+    
+    const timeFraction = (now - t0.timestamp) / (t1.timestamp - t0.timestamp);
+    const fraction = t0.fraction + (t1.fraction - t0.fraction) * timeFraction;
+
+    // Interpolate along the LineString
+    const totalLength = vehicle.coordinates.length - 1;
+    const position = fraction * totalLength;
+    const segmentIdx = Math.min(Math.floor(position), totalLength - 1);
+    const segmentFraction = position - segmentIdx;
+
+    const [x0, y0] = vehicle.coordinates[segmentIdx];
+    const [x1, y1] = vehicle.coordinates[Math.min(segmentIdx + 1, vehicle.coordinates.length - 1)];
+
+    const x = x0 + (x1 - x0) * segmentFraction;
+    const y = y0 + (y1 - y0) * segmentFraction;
+
+    // Interpolate rotation
+    const rotation = t0.rotation ?? t1.rotation ?? 0;
+
+    return {
+      lat: this.mercatorYToLat(y),
+      lng: this.mercatorXToLng(x),
+      heading: rotation * (180 / Math.PI) // Convert radians to degrees
+    };
+  }
+
+  /**
+   * Convert TrackerVehicle to LiveVehicle
+   */
+  private vehicleToLiveVehicle(vehicle: TrackerVehicle): LiveVehicle | null {
+    const position = this.interpolatePosition(vehicle);
+    if (!position) return null;
+
+    let status: LiveVehicle['status'] = 'On Time';
+    if (vehicle.delay && vehicle.delay > 0) {
+      status = 'Delayed';
+    }
+    if (vehicle.state === 'BOARDING') {
+      status = 'Stopped';
+    }
+
+    return {
+      id: vehicle.id,
+      routeId: vehicle.routeIdentifier || vehicle.trainId,
+      lat: position.lat,
+      lng: position.lng,
+      heading: position.heading,
+      status,
+      // Extended properties
+      lineName: vehicle.lineName,
+      lineColor: vehicle.lineColor,
+      delay: vehicle.delay,
+      type: vehicle.type,
+      hasRealtime: vehicle.hasRealtime,
+      state: vehicle.state
+    };
+  }
+
+  /**
+   * Start interpolation loop
+   */
+  private startInterpolation(): void {
+    if (this.interpolationInterval) return;
+
+    this.interpolationInterval = setInterval(() => {
+      this.emitVehicleUpdates();
+    }, UPDATE_INTERVAL_MS);
+  }
+
+  /**
+   * Stop interpolation loop
+   */
+  private stopInterpolation(): void {
+    if (this.interpolationInterval) {
+      clearInterval(this.interpolationInterval);
+      this.interpolationInterval = null;
+    }
+  }
+
+  /**
+   * Get priority score for a vehicle (higher = show first)
+   */
+  private getVehiclePriority(vehicle: TrackerVehicle): number {
+    let priority = VEHICLE_PRIORITY[vehicle.type] || 20;
+    
+    // Boost priority for vehicles with realtime data
+    if (vehicle.hasRealtime) priority += 50;
+    
+    // Boost priority for delayed vehicles (interesting to show)
+    if (vehicle.delay && vehicle.delay > 60) priority += 20;
+    
+    // Boost priority for named lines (vs generic)
+    if (vehicle.lineName) priority += 10;
+    
+    return priority;
+  }
+
+  /**
+   * Get max vehicles to display based on current zoom level
+   */
+  private getMaxVehicles(): number {
+    if (!this.currentBounds) return DEFAULT_MAX_VEHICLES;
+    const zoom = Math.round(this.currentBounds.zoom);
+    return MAX_VEHICLES_BY_ZOOM[zoom] || DEFAULT_MAX_VEHICLES;
+  }
+
+  /**
+   * Check if a vehicle matches the current route filter
+   */
+  private vehicleMatchesFilter(vehicle: TrackerVehicle): boolean {
+    if (!this.selectedRouteFilter) return true; // No filter = show all
+    
+    const { lineName, shortName } = this.selectedRouteFilter;
+    
+    // Match by line name (e.g., "ICE 123", "S1", "U6")
+    if (lineName && vehicle.lineName) {
+      // Exact match or line name contains the filter
+      if (vehicle.lineName.toLowerCase() === lineName.toLowerCase()) return true;
+      if (vehicle.lineName.toLowerCase().includes(lineName.toLowerCase())) return true;
+    }
+    
+    // Match by short name (e.g., "ICE", "S1")
+    if (shortName && vehicle.lineName) {
+      const vehicleLine = vehicle.lineName.toUpperCase();
+      const filterShort = shortName.toUpperCase();
+      
+      // For trains like "ICE 123", check if it starts with "ICE"
+      if (vehicleLine.startsWith(filterShort)) return true;
+      if (vehicleLine === filterShort) return true;
+      
+      // Handle cases like route "ICE 123" should match vehicle "ICE 123" or "ICE123"
+      const normalizedVehicle = vehicleLine.replace(/\s+/g, '');
+      const normalizedFilter = filterShort.replace(/\s+/g, '');
+      if (normalizedVehicle === normalizedFilter) return true;
+      if (normalizedVehicle.startsWith(normalizedFilter)) return true;
+    }
+    
+    return false;
+  }
+
+  /**
+   * Emit current vehicle positions to callback (with limiting and prioritization)
+   */
+  private emitVehicleUpdates(): void {
+    if (!this.onVehicleUpdate) return;
+
+    const maxVehicles = this.getMaxVehicles();
+    const hasFilter = !!this.selectedRouteFilter;
+    
+    // Convert all vehicles and filter out null positions
+    const allVehicles: { vehicle: TrackerVehicle; liveVehicle: LiveVehicle; priority: number; matchesFilter: boolean }[] = [];
+    
+    for (const vehicle of this.vehicles.values()) {
+      const lv = this.vehicleToLiveVehicle(vehicle);
+      if (lv) {
+        const matchesFilter = this.vehicleMatchesFilter(vehicle);
+        allVehicles.push({
+          vehicle,
+          liveVehicle: lv,
+          priority: this.getVehiclePriority(vehicle),
+          matchesFilter
+        });
+      }
+    }
+
+    let resultVehicles: LiveVehicle[];
+    
+    if (hasFilter) {
+      // When a route is selected, only show matching vehicles (no limit for filtered vehicles)
+      const matchingVehicles = allVehicles.filter(v => v.matchesFilter);
+      resultVehicles = matchingVehicles.map(v => v.liveVehicle);
+      
+      // If very few matches, might be a naming mismatch - log for debugging
+      if (matchingVehicles.length === 0 && allVehicles.length > 0) {
+        console.log(`[GeopsRealtime] No vehicles match filter (lineName: ${this.selectedRouteFilter?.lineName}, shortName: ${this.selectedRouteFilter?.shortName}). Sample vehicle names:`, 
+          allVehicles.slice(0, 5).map(v => v.vehicle.lineName));
+      }
+    } else {
+      // No filter - use priority-based limiting as before
+      allVehicles.sort((a, b) => b.priority - a.priority);
+      resultVehicles = allVehicles.slice(0, maxVehicles).map(v => v.liveVehicle);
+    }
+
+    this.onVehicleUpdate(resultVehicles);
+  }
+
+  /**
+   * Handle incoming WebSocket message
+   */
+  private handleMessage(data: string): void {
+    // Handle PONG
+    if (data === 'PONG') {
+      console.log('[GeopsRealtime] Received PONG');
+      return;
+    }
+
+    try {
+      const message = JSON.parse(data);
+
+      // Handle trajectory updates
+      if (message.source === 'trajectory' && message.content) {
+        const content = message.content;
+        
+        if (content.type === 'Feature' && content.geometry?.type === 'LineString') {
+          const props = content.properties as TrajectoryProperties;
+          const trainId = props.train_id;
+
+          // Parse time intervals
+          const timeIntervals: TimeInterval[] = (props.time_intervals || []).map(ti => ({
+            timestamp: ti[0],
+            fraction: ti[1],
+            rotation: ti[2]
+          }));
+
+          const vehicle: TrackerVehicle = {
+            id: trainId,
+            trainId: trainId,
+            type: props.type || 'rail',
+            lineName: props.line?.name || null,
+            lineColor: props.line?.color || null,
+            state: props.state as any,
+            delay: props.delay,
+            hasRealtime: props.has_realtime,
+            coordinates: content.geometry.coordinates,
+            timeIntervals,
+            routeIdentifier: props.route_identifier
+          };
+
+          this.vehicles.set(trainId, vehicle);
+        }
+      }
+
+      // Handle deleted vehicles
+      if (message.source === 'deleted' && message.content?.train_id) {
+        this.vehicles.delete(message.content.train_id);
+      }
+
+      // Handle buffer messages (multiple trajectories at once)
+      if (message.source === 'buffer' && Array.isArray(message.content)) {
+        for (const item of message.content) {
+          if (item.source === 'trajectory') {
+            // Recursively handle each trajectory
+            this.handleMessage(JSON.stringify(item));
+          }
+        }
+      }
+
+    } catch (e) {
+      // Not JSON or parsing error - might be other message types
+      console.debug('[GeopsRealtime] Non-JSON message:', data.slice(0, 100));
+    }
+  }
+
+  /**
+   * Send PING to keep connection alive
+   */
+  private sendPing(): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send('PING');
+    }
+  }
+
+  /**
+   * Start ping interval
+   */
+  private startPingInterval(): void {
+    this.stopPingInterval();
+    this.pingInterval = setInterval(() => this.sendPing(), PING_INTERVAL);
+  }
+
+  /**
+   * Stop ping interval
+   */
+  private stopPingInterval(): void {
+    if (this.pingInterval) {
+      clearInterval(this.pingInterval);
+      this.pingInterval = null;
+    }
+  }
+
+  /**
+   * Connect to the WebSocket
+   */
+  connect(apiKey: string, onVehicleUpdate: VehicleUpdateCallback, onConnectionChange?: ConnectionStateCallback): void {
+    this.apiKey = apiKey;
+    this.onVehicleUpdate = onVehicleUpdate;
+    this.onConnectionChange = onConnectionChange || null;
+
+    if (this.ws) {
+      this.disconnect();
+    }
+
+    const url = `${WEBSOCKET_URL}?key=${encodeURIComponent(apiKey)}`;
+    console.log('[GeopsRealtime] Connecting to WebSocket...');
+
+    try {
+      this.ws = new WebSocket(url);
+
+      this.ws.onopen = () => {
+        console.log('[GeopsRealtime] WebSocket connected');
+        this.isConnected = true;
+        this.onConnectionChange?.(true);
+        this.startPingInterval();
+        this.startInterpolation();
+
+        // Re-send bbox if we have one
+        if (this.currentBounds) {
+          this.sendBboxCommand(this.currentBounds);
+        }
+      };
+
+      this.ws.onmessage = (event) => {
+        this.handleMessage(event.data);
+      };
+
+      this.ws.onerror = (error) => {
+        console.error('[GeopsRealtime] WebSocket error:', error);
+      };
+
+      this.ws.onclose = (event) => {
+        console.log('[GeopsRealtime] WebSocket closed:', event.code, event.reason);
+        this.isConnected = false;
+        this.onConnectionChange?.(false);
+        this.stopPingInterval();
+        this.stopInterpolation();
+
+        // Attempt to reconnect after 5 seconds
+        this.reconnectTimeout = setTimeout(() => {
+          if (this.apiKey && this.onVehicleUpdate) {
+            console.log('[GeopsRealtime] Attempting to reconnect...');
+            this.connect(this.apiKey, this.onVehicleUpdate, this.onConnectionChange || undefined);
+          }
+        }, 5000);
+      };
+
+    } catch (error) {
+      console.error('[GeopsRealtime] Failed to create WebSocket:', error);
+    }
+  }
+
+  /**
+   * Disconnect from the WebSocket
+   */
+  disconnect(): void {
+    if (this.reconnectTimeout) {
+      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout = null;
+    }
+
+    if (this.boundsDebounceTimeout) {
+      clearTimeout(this.boundsDebounceTimeout);
+      this.boundsDebounceTimeout = null;
+    }
+
+    this.stopPingInterval();
+    this.stopInterpolation();
+
+    if (this.ws) {
+      this.ws.onclose = null; // Prevent reconnection
+      this.ws.close();
+      this.ws = null;
+    }
+
+    this.vehicles.clear();
+    this.isConnected = false;
+    this.onConnectionChange?.(false);
+  }
+
+  /**
+   * Send BBOX command to subscribe to vehicles in area
+   */
+  private sendBboxCommand(bounds: { minX: number; minY: number; maxX: number; maxY: number; zoom: number }): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+
+    // Round coordinates to integers as expected by API
+    const cmd = `BBOX ${Math.round(bounds.minX)} ${Math.round(bounds.minY)} ${Math.round(bounds.maxX)} ${Math.round(bounds.maxY)} ${Math.round(bounds.zoom)}`;
+    console.log('[GeopsRealtime] Sending:', cmd);
+    this.ws.send(cmd);
+  }
+
+  /**
+   * Shrink bounds at low zoom levels to reduce vehicle count
+   * At low zoom, we only want to see vehicles in the center of the view
+   */
+  private shrinkBoundsForZoom(bounds: { minX: number; minY: number; maxX: number; maxY: number }, zoom: number): { minX: number; minY: number; maxX: number; maxY: number } {
+    // At zoom < 10, shrink the bounds to center portion
+    if (zoom >= 10) return bounds;
+    
+    const shrinkFactor = zoom < 7 ? 0.2 : zoom < 8 ? 0.3 : zoom < 9 ? 0.5 : 0.7;
+    const width = bounds.maxX - bounds.minX;
+    const height = bounds.maxY - bounds.minY;
+    const centerX = (bounds.minX + bounds.maxX) / 2;
+    const centerY = (bounds.minY + bounds.maxY) / 2;
+    
+    return {
+      minX: centerX - (width * shrinkFactor) / 2,
+      maxX: centerX + (width * shrinkFactor) / 2,
+      minY: centerY - (height * shrinkFactor) / 2,
+      maxY: centerY + (height * shrinkFactor) / 2
+    };
+  }
+
+  /**
+   * Calculate how much two bounds overlap (0 = no overlap, 1 = identical)
+   */
+  private calculateBoundsOverlap(
+    bounds1: { minX: number; minY: number; maxX: number; maxY: number },
+    bounds2: { minX: number; minY: number; maxX: number; maxY: number }
+  ): number {
+    // Calculate intersection
+    const intersectMinX = Math.max(bounds1.minX, bounds2.minX);
+    const intersectMinY = Math.max(bounds1.minY, bounds2.minY);
+    const intersectMaxX = Math.min(bounds1.maxX, bounds2.maxX);
+    const intersectMaxY = Math.min(bounds1.maxY, bounds2.maxY);
+    
+    if (intersectMinX >= intersectMaxX || intersectMinY >= intersectMaxY) {
+      return 0; // No overlap
+    }
+    
+    const intersectArea = (intersectMaxX - intersectMinX) * (intersectMaxY - intersectMinY);
+    const bounds1Area = (bounds1.maxX - bounds1.minX) * (bounds1.maxY - bounds1.minY);
+    const bounds2Area = (bounds2.maxX - bounds2.minX) * (bounds2.maxY - bounds2.minY);
+    
+    // Return overlap ratio relative to the smaller bounds
+    const smallerArea = Math.min(bounds1Area, bounds2Area);
+    return smallerArea > 0 ? intersectArea / smallerArea : 0;
+  }
+
+  /**
+   * Update the bounding box for vehicle subscription (debounced)
+   */
+  updateBounds(bounds: Bounds, zoom: number): void {
+    // Clear existing debounce
+    if (this.boundsDebounceTimeout) {
+      clearTimeout(this.boundsDebounceTimeout);
+    }
+
+    // Debounce the bounds update
+    this.boundsDebounceTimeout = setTimeout(() => {
+      const mercatorBounds = this.boundsToMercator(bounds);
+      const shrunkBounds = this.shrinkBoundsForZoom(mercatorBounds, zoom);
+      const newBounds = { ...shrunkBounds, zoom };
+
+      if (this.isConnected) {
+        // Check if we have significant overlap with previous bounds
+        const hasRouteFilter = !!this.selectedRouteFilter;
+        let shouldClearVehicles = true;
+        
+        if (this.previousBounds) {
+          const overlap = this.calculateBoundsOverlap(this.previousBounds, newBounds);
+          
+          // If bounds overlap significantly (>50%), don't clear existing vehicles
+          // This prevents flicker when user is panning slowly or following a train
+          if (overlap > 0.5) {
+            shouldClearVehicles = false;
+            console.log(`[GeopsRealtime] Bounds overlap ${(overlap * 100).toFixed(0)}%, keeping existing vehicles`);
+          }
+          
+          // When following a specific route, never clear vehicles on bounds change
+          if (hasRouteFilter) {
+            shouldClearVehicles = false;
+            console.log(`[GeopsRealtime] Route filter active, preserving all vehicles`);
+          }
+        }
+        
+        if (shouldClearVehicles) {
+          this.vehicles.clear();
+          console.log(`[GeopsRealtime] Bounds changed significantly, cleared vehicles`);
+        }
+        
+        this.previousBounds = this.currentBounds;
+        this.currentBounds = newBounds;
+        this.sendBboxCommand(this.currentBounds);
+        console.log(`[GeopsRealtime] Bounds updated, max vehicles: ${this.getMaxVehicles()}`);
+      } else {
+        this.currentBounds = newBounds;
+      }
+    }, BOUNDS_UPDATE_DEBOUNCE_MS);
+  }
+
+  /**
+   * Set the route filter to only show vehicles matching a specific route
+   * When set, vehicles are filtered by line name and preserved across bounds changes
+   */
+  setRouteFilter(filter: { lineName?: string; shortName?: string } | null): void {
+    this.selectedRouteFilter = filter;
+    
+    if (filter) {
+      console.log(`[GeopsRealtime] Route filter set: lineName="${filter.lineName}", shortName="${filter.shortName}"`);
+    } else {
+      console.log('[GeopsRealtime] Route filter cleared');
+    }
+    
+    // Immediately emit an update with the new filter applied
+    this.emitVehicleUpdates();
+  }
+
+  /**
+   * Get the current route filter
+   */
+  getRouteFilter(): { lineName?: string; shortName?: string } | null {
+    return this.selectedRouteFilter;
+  }
+
+  /**
+   * Send RESET command to clear subscriptions
+   */
+  reset(): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send('RESET');
+      this.vehicles.clear();
+    }
+  }
+
+  /**
+   * Check if connected
+   */
+  isConnectedToServer(): boolean {
+    return this.isConnected;
+  }
+
+  /**
+   * Get current vehicle count
+   */
+  getVehicleCount(): number {
+    return this.vehicles.size;
+  }
+}
+
+// Export singleton instance
+export const geopsRealtimeService = new GeopsRealtimeService();
+
+// Also export the class for testing
+export { GeopsRealtimeService };
+
