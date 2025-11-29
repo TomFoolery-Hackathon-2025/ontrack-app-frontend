@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { APIProvider, Map, AdvancedMarker, Pin, useMap, useMapsLibrary } from '@vis.gl/react-google-maps';
 import { Station, Route, LiveVehicle, RouteGeometry } from '../types';
 
@@ -7,11 +7,15 @@ interface TransportMapProps {
   activeRoute: Route | null;
   routePath: Station[];
   routeGeometry?: RouteGeometry | null; // Realistic route geometry from routing API
+  vehicleJourney?: RouteGeometry | null; // Route geometry for selected vehicle
+  selectedVehicle?: LiveVehicle | null; // Currently selected vehicle
   vehicles: LiveVehicle[];
   onStationClick: (station: Station) => void;
+  onVehicleClick?: (vehicle: LiveVehicle) => void;
   onMapChange?: (bounds: { north: number, south: number, east: number, west: number }, zoom: number) => void;
   selectedStation: Station | null;
   showTransitLayer?: boolean;
+  darkMode?: boolean;
 }
 
 declare global {
@@ -22,77 +26,158 @@ declare global {
 
 const GOOGLE_MAPS_API_KEY = 'AIzaSyBwwuDM3pDJLXiTlERSbpi_Ihz9mcYuiTE'; // Ideally from env
 
-// Memoized vehicle marker to prevent re-renders
-const VehicleMarker = React.memo(({ v, zoom }: { v: LiveVehicle, zoom: number }) => {
-  // Determine vehicle color based on line color or type
-  const bgColor = v.lineColor || getVehicleTypeColor(v.type);
-  const isDelayed = v.delay && v.delay > 60; // More than 1 minute delay
-  const delayMinutes = v.delay ? Math.round(v.delay / 60) : 0;
+// Memoized station marker to prevent re-renders
+const StationMarker = React.memo(({ station, zoom, onClick, isSelected, activeRoute }: { station: Station, zoom: number, onClick: (station: Station) => void, isSelected: boolean, activeRoute: boolean }) => {
+  const importance = station.importance || 0;
   
-  // Use simplified markers at low zoom for better performance
-  const useSimpleMarker = zoom < 10;
+  // Determine tier based on importance
+  const isMajorHub = importance >= 40 || station.name.includes('Hbf') || station.name.includes('Central');
+  const isCityHub = !isMajorHub && (importance >= 20 || station.name.includes('Bf'));
   
-  return (
-    <AdvancedMarker
-      key={v.id}
-      position={{ lat: v.lat, lng: v.lng }}
-      zIndex={100}
-    >
-      {useSimpleMarker ? (
-        // Simple dot marker for low zoom (better performance)
-        <div 
-          className="w-2 h-2 rounded-full border border-white/50 shadow-sm"
-          style={{ backgroundColor: bgColor }}
-        />
-      ) : (
-        <div className="relative group">
-          {/* Vehicle marker */}
-          <div 
-            className={`w-5 h-5 rounded-full border-2 border-white flex items-center justify-center shadow-lg ${
-              v.state === 'BOARDING' ? '' : (zoom >= 12 ? 'animate-pulse' : '')
-            }`}
-            style={{ backgroundColor: bgColor }}
-          >
-            {zoom >= 11 && getVehicleIcon(v.type)}
-          </div>
-          
-          {/* Status indicator - only at higher zoom */}
-          {zoom >= 11 && (
-            <div className={`absolute -top-1 -right-1 w-2 h-2 rounded-full border border-white ${
-              isDelayed ? 'bg-red-500' : v.hasRealtime ? 'bg-green-500' : 'bg-yellow-500'
-            }`} />
+  // Dynamic styling based on zoom and importance
+  // At low zoom, reduce visual noise
+  const showDetail = zoom >= 12 || isSelected || isMajorHub;
+  
+  const handleClick = React.useCallback(() => onClick(station), [onClick, station]);
+
+  // Major Hub Design (Tier 1)
+  if (isMajorHub) {
+    return (
+      <AdvancedMarker
+        key={station.uri}
+        position={{ lat: station.lat, lng: station.lng }}
+        onClick={handleClick}
+        zIndex={isSelected ? 800 : 750}
+      >
+        <div className={`
+          relative group cursor-pointer transition-all duration-300
+          ${isSelected ? 'scale-110 z-50' : 'hover:scale-110 hover:z-50'}
+        `}>
+          {/* Pulse effect for selected */}
+          {isSelected && (
+            <div className="absolute -inset-3 rounded-full bg-emerald-500 opacity-20 animate-pulse" />
           )}
           
-          {/* Hover tooltip with vehicle info - only at higher zoom */}
-          {zoom >= 10 && (
-            <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:block bg-black/90 text-white text-xs p-2 rounded whitespace-nowrap z-50 min-w-[120px]">
-              <div className="font-bold">{v.lineName || v.routeId}</div>
-              <div className="text-gray-300 capitalize">{v.type || 'Vehicle'}</div>
-              {v.state && (
-                <div className={`text-xs ${v.state === 'BOARDING' ? 'text-yellow-400' : 'text-green-400'}`}>
-                  {v.state === 'BOARDING' ? '🚏 At Station' : v.state === 'DRIVING' ? '🚀 Moving' : v.state}
-                </div>
-              )}
-              {isDelayed && (
-                <div className="text-red-400 font-bold">
-                  ⚠️ +{delayMinutes} min delay
-                </div>
-              )}
-              {v.hasRealtime && (
-                <div className="text-green-400 text-[10px] mt-1">● Live tracking</div>
-              )}
+          {/* Main Marker Body */}
+          <div className={`
+            flex items-center justify-center
+            ${isSelected ? 'w-8 h-8' : 'w-6 h-6'}
+            rounded-lg transform rotate-45
+            shadow-[0_4px_12px_rgba(0,0,0,0.3)]
+            bg-gradient-to-br from-slate-800 to-slate-900
+            border-2 ${isSelected ? 'border-emerald-400' : 'border-slate-400/50'}
+          `}>
+            {/* Inner Icon (rotate back -45deg) */}
+            <div className="transform -rotate-45">
+              <svg className={`w-3.5 h-3.5 ${isSelected ? 'text-emerald-400' : 'text-slate-200'}`} fill="currentColor" viewBox="0 0 24 24">
+                <path d="M4 16c0 .88.39 1.67 1 2.22V20c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h8v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1.78c.61-.55 1-1.34 1-2.22V6c0-3.5-3.58-4-8-4s-8 .5-8 4v10zm3.5 1c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17zm9 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm1.5-6H6V6h12v5z"/>
+              </svg>
+            </div>
+          </div>
+
+          {/* Label (only if zoomed in or selected) */}
+          {(zoom >= 11 || isSelected) && (
+            <div className={`
+              absolute left-1/2 -translate-x-1/2 -bottom-6
+              px-2 py-0.5 rounded
+              bg-slate-900/90 backdrop-blur border border-slate-700
+              text-[10px] font-medium text-white whitespace-nowrap
+              transition-opacity duration-200
+              ${isSelected || zoom >= 13 ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}
+            `}>
+              {station.name}
             </div>
           )}
         </div>
-      )}
+      </AdvancedMarker>
+    );
+  }
+
+  // City Hub Design (Tier 2)
+  if (isCityHub && zoom >= 9) {
+    return (
+      <AdvancedMarker
+        key={station.uri}
+        position={{ lat: station.lat, lng: station.lng }}
+        onClick={handleClick}
+        zIndex={isSelected ? 790 : 720}
+      >
+        <div className={`
+          relative group cursor-pointer transition-transform duration-200
+          ${isSelected ? 'scale-125' : 'hover:scale-125'}
+        `}>
+          {isSelected && (
+            <div className="absolute -inset-2 rounded-full bg-blue-500 opacity-20" />
+          )}
+          
+          <div className={`
+            ${isSelected ? 'w-4 h-4' : 'w-3 h-3'}
+            rounded-full
+            bg-slate-100 border-2 ${isSelected ? 'border-blue-500' : 'border-slate-500'}
+            shadow-md flex items-center justify-center
+          `}>
+            <div className="w-1 h-1 rounded-full bg-slate-800" />
+          </div>
+
+          {/* Label */}
+          {(zoom >= 13 || isSelected) && (
+            <div className={`
+              absolute left-1/2 -translate-x-1/2 -bottom-5
+              px-1.5 py-0.5 rounded
+              bg-slate-800/90 backdrop-blur
+              text-[9px] text-slate-200 whitespace-nowrap
+              ${isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}
+            `}>
+              {station.name}
+            </div>
+          )}
+        </div>
+      </AdvancedMarker>
+    );
+  }
+
+  // Regular Station / Route Stop Design (Tier 3)
+  // Simplified for performance at low zoom
+  if (activeRoute && !isSelected && zoom < 10) {
+    return (
+      <AdvancedMarker
+        position={{ lat: station.lat, lng: station.lng }}
+        onClick={handleClick}
+        zIndex={710}
+      >
+        <div className="w-1.5 h-1.5 bg-white border border-slate-400 rounded-full" />
+      </AdvancedMarker>
+    );
+  }
+
+  return (
+    <AdvancedMarker
+      key={station.uri}
+      position={{ lat: station.lat, lng: station.lng }}
+      onClick={handleClick}
+      zIndex={isSelected ? 780 : 710}
+    >
+      <div className={`
+        relative cursor-pointer transition-all
+        ${isSelected ? 'w-4 h-4' : 'w-2.5 h-2.5'}
+        rounded-full bg-white border-2 
+        ${isSelected ? 'border-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.5)]' : 'border-slate-400 shadow-sm'}
+        hover:border-emerald-400 hover:scale-125
+      `} />
     </AdvancedMarker>
   );
+
 }, (prev, next) => {
-  // Custom comparison function for React.memo
-  // Only re-render if position, zoom bucket, or state changes
-  const posChanged = Math.abs(prev.v.lat - next.v.lat) > 0.0001 || Math.abs(prev.v.lng - next.v.lng) > 0.0001;
-  const zoomModeChanged = (prev.zoom < 10 && next.zoom >= 10) || (prev.zoom >= 10 && next.zoom < 10) || (prev.zoom < 11 && next.zoom >= 11);
-  return !posChanged && !zoomModeChanged && prev.v.state === next.v.state && prev.v.delay === next.v.delay;
+  // Memoization comparison
+  return (
+    prev.station.uri === next.station.uri &&
+    prev.isSelected === next.isSelected &&
+    prev.activeRoute === next.activeRoute &&
+    // Only re-render if zoom bucket changes substantially to affect style
+    (prev.zoom >= 12) === (next.zoom >= 12) && 
+    (prev.zoom >= 10) === (next.zoom >= 10) &&
+    (prev.zoom >= 13) === (next.zoom >= 13)
+  );
 });
 
 // Helper function to get vehicle color based on type
@@ -151,6 +236,89 @@ function getVehicleIcon(type?: string): React.ReactNode {
       );
   }
 }
+
+// Memoized vehicle marker to prevent re-renders - optimized for performance
+const VehicleMarker = React.memo(({ v, zoom, onClick, isSelected }: { v: LiveVehicle, zoom: number, onClick?: (vehicle: LiveVehicle) => void, isSelected?: boolean }) => {
+  // Determine vehicle color based on line color or type
+  const bgColor = v.lineColor || getVehicleTypeColor(v.type);
+  // Delay from geOps API is in seconds
+  const delaySeconds = v.delay || 0;
+  const isDelayed = delaySeconds > 60; // More than 1 minute delay
+  // const delayMinutes = Math.round(delaySeconds / 60);
+  
+  // Use simplified markers at low zoom for better performance
+  const useSimpleMarker = zoom < 10 && !isSelected;
+  
+  // Memoize click handler to prevent re-renders
+  const handleClick = React.useCallback(() => onClick?.(v), [onClick, v]);
+  
+  return (
+    <AdvancedMarker
+      key={v.id}
+      position={{ lat: v.lat, lng: v.lng }}
+      zIndex={isSelected ? 500 : 100}
+      onClick={handleClick}
+    >
+      {useSimpleMarker ? (
+        // Simple dot marker for low zoom (better performance)
+        <div 
+          className="w-2 h-2 rounded-full border border-white/50 shadow-sm cursor-pointer"
+          style={{ backgroundColor: bgColor }}
+        />
+      ) : (
+        <div className="relative cursor-pointer">
+          {/* Selection ring - simple static glow for selected vehicle (no animations for performance) */}
+          {isSelected && (
+            <div 
+              className="absolute -inset-2 rounded-full opacity-40"
+              style={{ backgroundColor: bgColor, boxShadow: `0 0 20px 8px ${bgColor}` }}
+            />
+          )}
+          
+          {/* Vehicle marker - removed animations for performance */}
+          <div 
+            className={`relative ${isSelected ? 'w-8 h-8 border-4' : 'w-5 h-5 border-2'} rounded-full border-white flex items-center justify-center ${isSelected ? 'shadow-2xl' : 'shadow-lg'}`}
+            style={{ backgroundColor: bgColor }}
+          >
+            {(zoom >= 11 || isSelected) && getVehicleIcon(v.type)}
+          </div>
+          
+          {/* Status indicator - only at higher zoom or when selected */}
+          {(zoom >= 11 || isSelected) && (
+            <div className={`absolute ${isSelected ? '-top-1 -right-1 w-3 h-3' : '-top-1 -right-1 w-2 h-2'} rounded-full border border-white ${
+              isDelayed ? 'bg-red-500' : v.hasRealtime ? 'bg-green-500' : 'bg-yellow-500'
+            }`} />
+          )}
+          
+          {/* Label for selected vehicle */}
+          {isSelected && (
+            <div className="absolute -bottom-6 left-1/2 -translate-x-1/2 bg-black/90 text-white text-xs px-2 py-0.5 rounded whitespace-nowrap font-bold pointer-events-none">
+              {v.lineName || v.routeId}
+            </div>
+          )}
+        </div>
+      )}
+    </AdvancedMarker>
+  );
+}, (prev, next) => {
+  // Custom comparison function for React.memo - optimized
+  // Don't compare onClick reference (it's memoized inside)
+  if (prev.isSelected !== next.isSelected) return false;
+  if (prev.v.id !== next.v.id) return false;
+  
+  const posChanged = Math.abs(prev.v.lat - next.v.lat) > 0.0001 || Math.abs(prev.v.lng - next.v.lng) > 0.0001;
+  if (posChanged) return false;
+  
+  // Only care about zoom thresholds, not exact zoom
+  const prevZoomBucket = prev.zoom < 10 ? 0 : prev.zoom < 11 ? 1 : 2;
+  const nextZoomBucket = next.zoom < 10 ? 0 : next.zoom < 11 ? 1 : 2;
+  if (prevZoomBucket !== nextZoomBucket) return false;
+  
+  if (prev.v.state !== next.v.state) return false;
+  if (prev.v.delay !== next.v.delay) return false;
+  
+  return true; // No changes, don't re-render
+});
 
 // Inner component to handle map interactions that require the map instance
 interface MapDirectionsRendererProps {
@@ -283,6 +451,54 @@ const MapStationFocuser = ({ station }: { station: Station | null }) => {
     return null;
 };
 
+// Vehicle Journey Renderer - shows the route of a selected vehicle
+interface VehicleJourneyRendererProps {
+  geometry: RouteGeometry | null;
+  color: string;
+}
+
+const VehicleJourneyRenderer = ({ geometry, color }: VehicleJourneyRendererProps) => {
+  const map = useMap();
+  const [polyline, setPolyline] = useState<any>(null);
+
+  useEffect(() => {
+    if (!map || !window.google) return;
+
+    // Clean up existing polyline
+    if (polyline) polyline.setMap(null);
+
+    if (!geometry?.coordinates?.length) {
+      setPolyline(null);
+      return;
+    }
+
+    // Convert coordinates to Google Maps format
+    const routeCoords = geometry.coordinates.map(coord => ({
+      lat: coord[1],  // [lng, lat] -> { lat, lng }
+      lng: coord[0]
+    }));
+
+    // Create the journey polyline with a distinctive style
+    const newPolyline = new window.google.maps.Polyline({
+      path: routeCoords,
+      geodesic: true,
+      strokeColor: color,
+      strokeOpacity: 0.9,
+      strokeWeight: 5,
+      zIndex: 200, // Above other polylines
+    });
+    newPolyline.setMap(map);
+    setPolyline(newPolyline);
+
+    return () => {
+      if (newPolyline) newPolyline.setMap(null);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, geometry, color]);
+
+  return null;
+};
+
 // Transit Layer component - shows Google Maps transit lines when enabled
 const TransitLayerControl = ({ enabled }: { enabled: boolean }) => {
   const map = useMap();
@@ -325,11 +541,15 @@ const TransportMap: React.FC<TransportMapProps> = ({
   activeRoute, 
   routePath,
   routeGeometry,
+  vehicleJourney,
+  selectedVehicle,
   vehicles, 
   onStationClick,
+  onVehicleClick,
   onMapChange,
   selectedStation,
-  showTransitLayer = false
+  showTransitLayer = false,
+  darkMode = true
 }) => {
   
   // Calculate center based on stations or default to Heilbronn/Germany area
@@ -349,6 +569,49 @@ const TransportMap: React.FC<TransportMapProps> = ({
 
   const [zoom, setZoom] = useState(6);
   const [bounds, setBounds] = useState<LatLngBoundsLiteral | null>(null);
+  
+  // Refs to track latest values for the debounced callback
+  const zoomRef = useRef(zoom);
+  const boundsRef = useRef(bounds);
+  const onMapChangeTimeout = useRef<NodeJS.Timeout | null>(null);
+  
+  // Memoize event handlers for performance
+  const handleZoomChanged = React.useCallback((ev: any) => {
+    const newZoom = ev.detail.zoom;
+    setZoom(newZoom);
+    zoomRef.current = newZoom;
+    
+    // Debounce the parent update to prevent render thrashing during interaction
+    if (onMapChangeTimeout.current) clearTimeout(onMapChangeTimeout.current);
+    
+    onMapChangeTimeout.current = setTimeout(() => {
+      if (boundsRef.current && onMapChange) {
+        onMapChange(boundsRef.current, newZoom);
+      }
+    }, 200);
+  }, [onMapChange]);
+  
+  const handleBoundsChanged = React.useCallback((ev: any) => {
+    const newBounds = ev.detail.bounds;
+    setBounds(newBounds);
+    boundsRef.current = newBounds;
+    
+    // Debounce the parent update to prevent render thrashing during interaction
+    if (onMapChangeTimeout.current) clearTimeout(onMapChangeTimeout.current);
+    
+    onMapChangeTimeout.current = setTimeout(() => {
+      if (onMapChange) {
+        onMapChange(newBounds, zoomRef.current);
+      }
+    }, 200);
+  }, [onMapChange]);
+
+  // Cleanup timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (onMapChangeTimeout.current) clearTimeout(onMapChangeTimeout.current);
+    };
+  }, []);
 
   const filteredStations = useMemo(() => {
     // If a route is active, we show the route path (which is passed as stations), so don't filter
@@ -392,40 +655,22 @@ const TransportMap: React.FC<TransportMapProps> = ({
       )
   }
 
+  // Cloud-based Map ID (has both light and dark styles configured)
+  const MAP_ID = '92c409df193064a7fde7fc41';
+
   return (
     <APIProvider apiKey={GOOGLE_MAPS_API_KEY}>
       <Map
+        key={darkMode ? 'dark' : 'light'} // Force re-render when theme changes
         defaultCenter={center}
         defaultZoom={6}
-        onZoomChanged={(ev) => {
-            setZoom(ev.detail.zoom);
-            if (bounds && onMapChange) onMapChange(bounds, ev.detail.zoom);
-        }}
-        onBoundsChanged={(ev) => {
-            setBounds(ev.detail.bounds);
-            if (onMapChange) onMapChange(ev.detail.bounds, zoom);
-        }}
-        mapId="DEMO_MAP_ID" // Required for Advanced Markers
+        onZoomChanged={handleZoomChanged}
+        onBoundsChanged={handleBoundsChanged}
+        mapId={MAP_ID}
+        colorScheme={darkMode ? 'DARK' : 'LIGHT'}
         className="w-full h-full"
-        options={{
-            disableDefaultUI: true,
-            zoomControl: true,
-            styles: [
-                { elementType: "geometry", stylers: [{ color: "#242f3e" }] },
-                { elementType: "labels.text.stroke", stylers: [{ color: "#242f3e" }] },
-                { elementType: "labels.text.fill", stylers: [{ color: "#746855" }] },
-                {
-                  featureType: "transit",
-                  elementType: "geometry",
-                  stylers: [{ color: "#2f3948" }],
-                },
-                {
-                  featureType: "poi",
-                  elementType: "labels",
-                  stylers: [{ visibility: "off" }],
-                },
-              ]
-        }}
+        disableDefaultUI={true}
+        zoomControl={true}
       >
         {/* Transit Layer */}
         <TransitLayerControl enabled={showTransitLayer} />
@@ -437,33 +682,32 @@ const TransportMap: React.FC<TransportMapProps> = ({
             color={activeRoute?.shortName.startsWith('ICE') ? '#ef4444' : (activeRoute?.color || '#0065BD')} 
         />
         
+        {/* Render Vehicle Journey (when a vehicle is selected) */}
+        {vehicleJourney && selectedVehicle && (
+          <VehicleJourneyRenderer 
+            geometry={vehicleJourney}
+            color={selectedVehicle.lineColor || '#3B82F6'}
+          />
+        )}
+        
         {/* Focus on Selected Station */}
         <MapStationFocuser station={selectedStation} />
 
-        {/* Render Stations */}
+        {/* Render Stations - using memoized markers for performance */}
         {filteredStations.map(station => (
-          <AdvancedMarker
+          <StationMarker 
             key={station.uri}
-            position={{ lat: station.lat, lng: station.lng }}
-            onClick={() => onStationClick(station)}
-            zIndex={selectedStation?.uri === station.uri ? 100 : 1}
-          >
-            <div className={`
-                group relative flex items-center justify-center 
-                ${selectedStation?.uri === station.uri ? 'w-6 h-6 bg-red-500 border-white border-2 shadow-xl animate-bounce' : 
-                  activeRoute ? 'w-2 h-2 bg-white border-gray-500' : 'w-3 h-3 bg-white border-gray-500'} 
-                rounded-full hover:scale-150 transition-transform cursor-pointer
-            `}>
-                <div className="absolute bottom-full mb-2 hidden group-hover:block bg-black text-white text-xs px-2 py-1 rounded whitespace-nowrap z-50">
-                    {station.name}
-                </div>
-            </div>
-          </AdvancedMarker>
+            station={station}
+            zoom={zoom}
+            onClick={onStationClick}
+            isSelected={selectedStation?.uri === station.uri}
+            activeRoute={!!activeRoute}
+          />
         ))}
 
         {/* Render Live Vehicles - optimized with memoization */}
         {vehicles.map(v => (
-          <VehicleMarker key={v.id} v={v} zoom={zoom} />
+          <VehicleMarker key={v.id} v={v} zoom={zoom} onClick={onVehicleClick} isSelected={selectedVehicle?.id === v.id} />
         ))}
 
       </Map>

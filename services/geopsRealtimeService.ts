@@ -1,4 +1,4 @@
-import { LiveVehicle, Bounds } from '../types';
+import { LiveVehicle, Bounds, TrainDetails, VehicleJourney, RouteGeometry } from '../types';
 
 /**
  * geOps Realtime WebSocket Service
@@ -9,6 +9,7 @@ import { LiveVehicle, Bounds } from '../types';
  */
 
   const WEBSOCKET_URL = 'wss://api.geops.io/tracker-ws/v1';
+  const REST_API_URL = 'https://api.geops.io/tracker-http/v1';
   
   // Connection stability settings
   const PING_INTERVAL = 10000; // Send ping every 10 seconds (more frequent to keep connection alive)
@@ -32,7 +33,7 @@ import { LiveVehicle, Bounds } from '../types';
     16: 1500, // Street level - most vehicles
   };
   const DEFAULT_MAX_VEHICLES = 200;
-  const UPDATE_INTERVAL_MS = 250; // Update every 250ms
+  const UPDATE_INTERVAL_MS = 500; // Update every 500ms (better performance)
   const BOUNDS_UPDATE_DEBOUNCE_MS = 500; // Debounce bounds updates (500ms)
 
   // Vehicle type priority (higher = more important, shown first)
@@ -114,6 +115,9 @@ class GeopsRealtimeService {
   
   // Route filtering - when set, only show vehicles matching this route's line name
   private selectedRouteFilter: { lineName?: string; shortName?: string } | null = null;
+  
+  // Debug flag - print raw vehicle data once
+  private hasLoggedVehicleData: boolean = false;
 
   /**
    * Convert longitude to Web Mercator X
@@ -237,6 +241,7 @@ class GeopsRealtimeService {
 
     return {
       id: vehicle.id,
+      trainId: vehicle.trainId, // Include trainId for fetching details
       routeId: vehicle.routeIdentifier || vehicle.trainId,
       lat: position.lat,
       lng: position.lng,
@@ -436,12 +441,42 @@ class GeopsRealtimeService {
       const props = content.properties as TrajectoryProperties;
       const trainId = props.train_id;
 
+      // Debug: Log raw vehicle data once
+      if (!this.hasLoggedVehicleData) {
+        // Normalize delay for logging
+        let logDelay = props.delay;
+        if (logDelay && logDelay > 3600) {
+          logDelay = Math.round(logDelay / 1000);
+        }
+        console.log('[GeopsRealtime] DEBUG - Raw vehicle data sample:', {
+          trainId,
+          type: props.type,
+          state: props.state,
+          delay_raw: props.delay,
+          delay_normalized_seconds: logDelay,
+          delay_minutes: logDelay ? Math.round(logDelay / 60) : 0,
+          has_realtime: props.has_realtime,
+          line: props.line,
+          route_identifier: props.route_identifier,
+          time_intervals_count: props.time_intervals?.length,
+          coordinates_count: content.geometry.coordinates?.length
+        });
+        this.hasLoggedVehicleData = true;
+      }
+
       // Parse time intervals
       const timeIntervals: TimeInterval[] = (props.time_intervals || []).map(ti => ({
         timestamp: ti[0],
         fraction: ti[1],
         rotation: ti[2]
       }));
+
+      // Normalize delay - some feeds report in milliseconds instead of seconds
+      // If delay > 3600 (1 hour in seconds seems unreasonable), assume it's in milliseconds
+      let normalizedDelay = props.delay;
+      if (normalizedDelay && normalizedDelay > 3600) {
+        normalizedDelay = Math.round(normalizedDelay / 1000);
+      }
 
       const vehicle: TrackerVehicle = {
         id: trainId,
@@ -450,7 +485,7 @@ class GeopsRealtimeService {
         lineName: props.line?.name || null,
         lineColor: props.line?.color || null,
         state: props.state as any,
-        delay: props.delay,
+        delay: normalizedDelay,
         hasRealtime: props.has_realtime,
         coordinates: content.geometry.coordinates,
         timeIntervals,
@@ -957,6 +992,114 @@ class GeopsRealtimeService {
       timeSinceLastPong: this.lastPongReceived ? Date.now() - this.lastPongReceived : -1,
       vehicleCount: this.vehicles.size
     };
+  }
+
+  /**
+   * Fetch detailed train information from the REST API
+   * Uses the /calls endpoint to get stop sequence and schedule
+   * @see https://developer.geops.io/apis/realtime
+   */
+  async fetchTrainDetails(trainId: string): Promise<TrainDetails | null> {
+    if (!this.apiKey) {
+      console.error('[GeopsRealtime] Cannot fetch train details: no API key');
+      return null;
+    }
+
+    const url = `${REST_API_URL}/calls/${encodeURIComponent(trainId)}/?key=${encodeURIComponent(this.apiKey)}`;
+    console.log('[GeopsRealtime] Fetching train details for:', trainId);
+
+    try {
+      const response = await fetch(url);
+      
+      if (!response.ok) {
+        if (response.status === 404) {
+          console.log('[GeopsRealtime] No call data found for train (404)');
+          return null;
+        }
+        console.error(`[GeopsRealtime] Train details fetch failed: ${response.status}`);
+        return null;
+      }
+      
+      const data = await response.json();
+      console.log('[GeopsRealtime] Train details response:', data);
+
+      // The API returns an array with one element
+      if (Array.isArray(data) && data.length > 0) {
+        return data[0] as TrainDetails;
+      }
+      
+      // Empty array means no data for this train
+      console.log('[GeopsRealtime] No call data available for this train');
+      return null;
+    } catch (error) {
+      console.error('[GeopsRealtime] Error fetching train details:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Fetch train journey geometry from the REST API
+   * Uses the /journeys endpoint to get the route geometry
+   * @see https://developer.geops.io/apis/realtime
+   */
+  async fetchTrainJourney(trainId: string): Promise<RouteGeometry | null> {
+    if (!this.apiKey) {
+      console.error('[GeopsRealtime] Cannot fetch train journey: no API key');
+      return null;
+    }
+
+    const url = `${REST_API_URL}/journeys/${encodeURIComponent(trainId)}/?key=${encodeURIComponent(this.apiKey)}`;
+    console.log('[GeopsRealtime] Fetching train journey for:', trainId);
+
+    try {
+      const response = await fetch(url);
+      
+      if (!response.ok) {
+        if (response.status === 404) {
+          console.log('[GeopsRealtime] No journey data found for train (404)');
+          return null;
+        }
+        console.error(`[GeopsRealtime] Train journey fetch failed: ${response.status}`);
+        return null;
+      }
+      
+      const data = await response.json() as VehicleJourney;
+      console.log('[GeopsRealtime] Train journey response:', data);
+
+      // Extract coordinates from the geometry collection
+      if (data.features && data.features.length > 0) {
+        const feature = data.features[0];
+        if (feature.geometry?.geometries?.length > 0) {
+          // Combine all LineStrings into one
+          const allCoords: [number, number][] = [];
+          
+          for (const geom of feature.geometry.geometries) {
+            if (geom.type === 'LineString' && geom.coordinates) {
+              // Convert Web Mercator to WGS84 [lng, lat]
+              for (const coord of geom.coordinates) {
+                const lng = this.mercatorXToLng(coord[0]);
+                const lat = this.mercatorYToLat(coord[1]);
+                allCoords.push([lng, lat]);
+              }
+            }
+          }
+          
+          if (allCoords.length > 0) {
+            console.log('[GeopsRealtime] Extracted', allCoords.length, 'coordinates from journey');
+            return {
+              type: 'LineString',
+              coordinates: allCoords
+            };
+          }
+        }
+      }
+      
+      console.log('[GeopsRealtime] No journey geometry available');
+      return null;
+    } catch (error) {
+      console.error('[GeopsRealtime] Error fetching train journey:', error);
+      return null;
+    }
   }
 }
 

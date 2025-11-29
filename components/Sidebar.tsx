@@ -14,6 +14,8 @@ interface TopNavProps {
   onViewChange: (view: 'map' | 'sparql') => void;
   showTransitLayer: boolean;
   onToggleTransitLayer: () => void;
+  darkMode: boolean;
+  onToggleDarkMode: () => void;
 }
 
 const Sidebar: React.FC<TopNavProps> = ({ 
@@ -21,7 +23,9 @@ const Sidebar: React.FC<TopNavProps> = ({
   onViewChange,
   onSelectStation,
   showTransitLayer,
-  onToggleTransitLayer
+  onToggleTransitLayer,
+  darkMode,
+  onToggleDarkMode
 }) => {
   const [stationQuery, setStationQuery] = useState('');
   const [stationSuggestions, setStationSuggestions] = useState<Station[]>([]);
@@ -51,19 +55,9 @@ const Sidebar: React.FC<TopNavProps> = ({
       {/* Logo */}
       <div className="flex items-center gap-2 mr-2">
         <div className="relative">
-          <svg 
-            viewBox="0 0 24 24" 
-            className="w-7 h-7 text-emerald-400"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
-          </svg>
+          <img src="/logo.svg" alt="OnTrack Logo" className="w-7 h-7" />
         </div>
-        <span className="text-lg font-bold text-white tracking-tight">TransGraph</span>
+        <span className="text-lg font-bold text-white tracking-tight">OnTrack</span>
       </div>
 
       {/* Navigation Items */}
@@ -82,15 +76,7 @@ const Sidebar: React.FC<TopNavProps> = ({
           Map
         </button>
 
-        <button
-          onClick={() => onViewChange('map')}
-          className="flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition-all"
-        >
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M4 5a1 1 0 011-1h14a1 1 0 011 1v2a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM4 13a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H5a1 1 0 01-1-1v-6zM16 13a1 1 0 011-1h2a1 1 0 011 1v6a1 1 0 01-1 1h-2a1 1 0 01-1-1v-6z" />
-          </svg>
-          Dashboard
-        </button>
+
 
         <button
           onClick={() => onViewChange('sparql')}
@@ -161,6 +147,22 @@ const Sidebar: React.FC<TopNavProps> = ({
         {/* Settings Dropdown */}
         {showSettings && (
           <div className="absolute right-0 mt-2 w-56 bg-slate-800 border border-slate-700 rounded-lg shadow-xl py-1 z-50">
+            {/* Dark Mode Toggle */}
+            <button 
+              onClick={onToggleDarkMode}
+              className="w-full px-4 py-2.5 text-left text-sm text-slate-300 hover:bg-slate-700 transition-colors flex items-center justify-between"
+            >
+              <div className="flex items-center gap-2">
+                <svg className="w-4 h-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+                </svg>
+                <span>Dark Mode</span>
+              </div>
+              <div className={`w-8 h-4 rounded-full transition-colors relative ${darkMode ? 'bg-emerald-500' : 'bg-slate-600'}`}>
+                <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white shadow transition-transform ${darkMode ? 'translate-x-4' : 'translate-x-0.5'}`} />
+              </div>
+            </button>
+
             {/* Transit Layer Toggle */}
             <button 
               onClick={onToggleTransitLayer}
