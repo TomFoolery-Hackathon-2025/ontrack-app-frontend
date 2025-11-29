@@ -11,6 +11,7 @@ interface TransportMapProps {
   onStationClick: (station: Station) => void;
   onMapChange?: (bounds: { north: number, south: number, east: number, west: number }, zoom: number) => void;
   selectedStation: Station | null;
+  showTransitLayer?: boolean;
 }
 
 declare global {
@@ -282,6 +283,43 @@ const MapStationFocuser = ({ station }: { station: Station | null }) => {
     return null;
 };
 
+// Transit Layer component - shows Google Maps transit lines when enabled
+const TransitLayerControl = ({ enabled }: { enabled: boolean }) => {
+  const map = useMap();
+  const [transitLayer, setTransitLayer] = useState<any>(null);
+
+  useEffect(() => {
+    if (!map || !window.google) return;
+
+    // Create transit layer if it doesn't exist
+    if (!transitLayer) {
+      const layer = new window.google.maps.TransitLayer();
+      setTransitLayer(layer);
+    }
+  }, [map, transitLayer]);
+
+  useEffect(() => {
+    if (!transitLayer) return;
+
+    if (enabled) {
+      transitLayer.setMap(map);
+    } else {
+      transitLayer.setMap(null);
+    }
+  }, [transitLayer, enabled, map]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (transitLayer) {
+        transitLayer.setMap(null);
+      }
+    };
+  }, [transitLayer]);
+
+  return null;
+};
+
 const TransportMap: React.FC<TransportMapProps> = ({ 
   stations, 
   activeRoute, 
@@ -290,7 +328,8 @@ const TransportMap: React.FC<TransportMapProps> = ({
   vehicles, 
   onStationClick,
   onMapChange,
-  selectedStation
+  selectedStation,
+  showTransitLayer = false
 }) => {
   
   // Calculate center based on stations or default to Heilbronn/Germany area
@@ -388,6 +427,9 @@ const TransportMap: React.FC<TransportMapProps> = ({
               ]
         }}
       >
+        {/* Transit Layer */}
+        <TransitLayerControl enabled={showTransitLayer} />
+
         {/* Render Route Path Polyline (realistic geometry when available) */}
         <MapDirectionsRenderer 
             path={routePath}

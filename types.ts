@@ -15,6 +15,7 @@ export interface Route {
   color?: string;
   textColor?: string;
   type?: string;
+  agency?: string;
 }
 
 export interface RouteStation {

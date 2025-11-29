@@ -9,7 +9,13 @@ import { LiveVehicle, Bounds } from '../types';
  */
 
   const WEBSOCKET_URL = 'wss://api.geops.io/tracker-ws/v1';
-  const PING_INTERVAL = 20000; // Send ping every 20 seconds
+  
+  // Connection stability settings
+  const PING_INTERVAL = 10000; // Send ping every 10 seconds (more frequent to keep connection alive)
+  const PONG_TIMEOUT = 10000; // Expect PONG within 10 seconds, otherwise reconnect
+  const INITIAL_RECONNECT_DELAY = 1000; // Start with 1 second
+  const MAX_RECONNECT_DELAY = 30000; // Max 30 seconds between retries
+  const MAX_RECONNECT_ATTEMPTS = 20; // Increase attempts to keep trying
 
   // Performance settings
   const MAX_VEHICLES_BY_ZOOM: Record<number, number> = {
@@ -26,8 +32,8 @@ import { LiveVehicle, Bounds } from '../types';
     16: 1500, // Street level - most vehicles
   };
   const DEFAULT_MAX_VEHICLES = 200;
-  const UPDATE_INTERVAL_MS = 250; // Update every 250ms (was 100ms) for better performance
-  const BOUNDS_UPDATE_DEBOUNCE_MS = 1000; // Debounce bounds updates
+  const UPDATE_INTERVAL_MS = 250; // Update every 250ms
+  const BOUNDS_UPDATE_DEBOUNCE_MS = 500; // Debounce bounds updates (500ms)
 
   // Vehicle type priority (higher = more important, shown first)
   const VEHICLE_PRIORITY: Record<string, number> = {
@@ -87,6 +93,7 @@ class GeopsRealtimeService {
   private ws: WebSocket | null = null;
   private apiKey: string = '';
   private pingInterval: NodeJS.Timeout | null = null;
+  private pongTimeout: NodeJS.Timeout | null = null;
   private reconnectTimeout: NodeJS.Timeout | null = null;
   private boundsDebounceTimeout: NodeJS.Timeout | null = null;
   private vehicles: Map<string, TrackerVehicle> = new Map();
@@ -96,6 +103,14 @@ class GeopsRealtimeService {
   private onConnectionChange: ConnectionStateCallback | null = null;
   private interpolationInterval: NodeJS.Timeout | null = null;
   private isConnected: boolean = false;
+  
+  // Connection health tracking
+  private lastPongReceived: number = 0;
+  private reconnectAttempts: number = 0;
+  private isReconnecting: boolean = false;
+  private intentionalDisconnect: boolean = false;
+  private connectionStableTimer: NodeJS.Timeout | null = null;
+  private connectionStartTime: number = 0;
   
   // Route filtering - when set, only show vehicles matching this route's line name
   private selectedRouteFilter: { lineName?: string; shortName?: string } | null = null;
@@ -369,46 +384,25 @@ class GeopsRealtimeService {
    * Handle incoming WebSocket message
    */
   private handleMessage(data: string): void {
-    // Handle PONG
-    if (data === 'PONG') {
-      console.log('[GeopsRealtime] Received PONG');
+    // Handle plain text PONG (fallback)
+    const trimmed = data.trim();
+    if (trimmed === 'PONG') {
+      this.handlePongReceived();
       return;
     }
 
     try {
       const message = JSON.parse(data);
 
+      // Handle JSON PONG response: {"source":"websocket","content":"PONG",...}
+      if (message.content === 'PONG') {
+        this.handlePongReceived();
+        return;
+      }
+
       // Handle trajectory updates
       if (message.source === 'trajectory' && message.content) {
-        const content = message.content;
-        
-        if (content.type === 'Feature' && content.geometry?.type === 'LineString') {
-          const props = content.properties as TrajectoryProperties;
-          const trainId = props.train_id;
-
-          // Parse time intervals
-          const timeIntervals: TimeInterval[] = (props.time_intervals || []).map(ti => ({
-            timestamp: ti[0],
-            fraction: ti[1],
-            rotation: ti[2]
-          }));
-
-          const vehicle: TrackerVehicle = {
-            id: trainId,
-            trainId: trainId,
-            type: props.type || 'rail',
-            lineName: props.line?.name || null,
-            lineColor: props.line?.color || null,
-            state: props.state as any,
-            delay: props.delay,
-            hasRealtime: props.has_realtime,
-            coordinates: content.geometry.coordinates,
-            timeIntervals,
-            routeIdentifier: props.route_identifier
-          };
-
-          this.vehicles.set(trainId, vehicle);
-        }
+        this.processTrajectory(message.content);
       }
 
       // Handle deleted vehicles
@@ -416,12 +410,14 @@ class GeopsRealtimeService {
         this.vehicles.delete(message.content.train_id);
       }
 
-      // Handle buffer messages (multiple trajectories at once)
+      // Handle buffer messages (multiple messages at once - enabled by BUFFER command)
       if (message.source === 'buffer' && Array.isArray(message.content)) {
         for (const item of message.content) {
-          if (item.source === 'trajectory') {
-            // Recursively handle each trajectory
-            this.handleMessage(JSON.stringify(item));
+          // Process each item directly for efficiency (avoid JSON stringify/parse)
+          if (item.source === 'trajectory' && item.content) {
+            this.processTrajectory(item.content);
+          } else if (item.source === 'deleted' && item.content?.train_id) {
+            this.vehicles.delete(item.content.train_id);
           }
         }
       }
@@ -433,12 +429,131 @@ class GeopsRealtimeService {
   }
 
   /**
+   * Process a trajectory feature and add/update the vehicle
+   */
+  private processTrajectory(content: any): void {
+    if (content.type === 'Feature' && content.geometry?.type === 'LineString') {
+      const props = content.properties as TrajectoryProperties;
+      const trainId = props.train_id;
+
+      // Parse time intervals
+      const timeIntervals: TimeInterval[] = (props.time_intervals || []).map(ti => ({
+        timestamp: ti[0],
+        fraction: ti[1],
+        rotation: ti[2]
+      }));
+
+      const vehicle: TrackerVehicle = {
+        id: trainId,
+        trainId: trainId,
+        type: props.type || 'rail',
+        lineName: props.line?.name || null,
+        lineColor: props.line?.color || null,
+        state: props.state as any,
+        delay: props.delay,
+        hasRealtime: props.has_realtime,
+        coordinates: content.geometry.coordinates,
+        timeIntervals,
+        routeIdentifier: props.route_identifier
+      };
+
+      this.vehicles.set(trainId, vehicle);
+    }
+  }
+
+  /**
+   * Handle successful PONG response (proves connection is healthy)
+   */
+  private handlePongReceived(): void {
+    this.lastPongReceived = Date.now();
+    this.clearPongTimeout();
+    
+    // Start stability timer if not already running
+    // Only reset reconnectAttempts after connection is stable for 30 seconds
+    if (this.reconnectAttempts > 0 && !this.connectionStableTimer) {
+      this.connectionStableTimer = setTimeout(() => {
+        if (this.isConnected) {
+          console.log('[GeopsRealtime] Connection stable for 30s, resetting reconnect attempts');
+          this.reconnectAttempts = 0;
+        }
+        this.connectionStableTimer = null;
+      }, 30000);
+    }
+    
+    console.debug('[GeopsRealtime] Received PONG');
+  }
+
+  /**
+   * Clear the connection stability timer
+   */
+  private clearStabilityTimer(): void {
+    if (this.connectionStableTimer) {
+      clearTimeout(this.connectionStableTimer);
+      this.connectionStableTimer = null;
+    }
+  }
+
+  /**
    * Send PING to keep connection alive
+   * The server responds with PONG - we track this but don't force reconnects
+   * The WebSocket will close naturally if the connection is dead
    */
   private sendPing(): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send('PING');
+      console.debug('[GeopsRealtime] Sent PING');
     }
+  }
+
+  /**
+   * Clear PONG timeout (kept for compatibility)
+   */
+  private clearPongTimeout(): void {
+    if (this.pongTimeout) {
+      clearTimeout(this.pongTimeout);
+      this.pongTimeout = null;
+    }
+  }
+
+  /**
+   * Schedule a reconnection attempt with exponential backoff
+   */
+  private scheduleReconnect(): void {
+    if (this.intentionalDisconnect) {
+      console.log('[GeopsRealtime] Intentional disconnect, not reconnecting');
+      return;
+    }
+    
+    if (this.isReconnecting) return;
+    
+    this.isReconnecting = true;
+    this.reconnectAttempts++;
+    
+    if (this.reconnectAttempts > MAX_RECONNECT_ATTEMPTS) {
+      console.error(`[GeopsRealtime] Max reconnection attempts (${MAX_RECONNECT_ATTEMPTS}) reached. Will retry in 60 seconds.`);
+      this.reconnectAttempts = 0;
+      this.reconnectTimeout = setTimeout(() => {
+        this.isReconnecting = false;
+        this.scheduleReconnect();
+      }, 60000);
+      return;
+    }
+    
+    // Exponential backoff: 1s, 2s, 4s, 8s, ... up to MAX_RECONNECT_DELAY
+    const delay = Math.min(
+      INITIAL_RECONNECT_DELAY * Math.pow(2, this.reconnectAttempts - 1),
+      MAX_RECONNECT_DELAY
+    );
+    
+    console.log(`[GeopsRealtime] Scheduling reconnect attempt ${this.reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS} in ${delay}ms`);
+    
+    this.reconnectTimeout = setTimeout(() => {
+      this.isReconnecting = false;
+      if (this.apiKey && this.onVehicleUpdate && !this.intentionalDisconnect) {
+        console.log('[GeopsRealtime] Attempting to reconnect...');
+        this.doConnect();
+      }
+    }, delay);
   }
 
   /**
@@ -446,6 +561,11 @@ class GeopsRealtimeService {
    */
   private startPingInterval(): void {
     this.stopPingInterval();
+    
+    // Send first PING immediately to establish connection health baseline
+    this.sendPing();
+    
+    // Then send periodically
     this.pingInterval = setInterval(() => this.sendPing(), PING_INTERVAL);
   }
 
@@ -457,30 +577,75 @@ class GeopsRealtimeService {
       clearInterval(this.pingInterval);
       this.pingInterval = null;
     }
+    this.clearPongTimeout();
   }
 
   /**
    * Connect to the WebSocket
    */
   connect(apiKey: string, onVehicleUpdate: VehicleUpdateCallback, onConnectionChange?: ConnectionStateCallback): void {
+    // Prevent duplicate connections - if already connected or connecting, just update callbacks
+    if (this.ws) {
+      const state = this.ws.readyState;
+      if (state === WebSocket.CONNECTING || state === WebSocket.OPEN) {
+        console.log('[GeopsRealtime] Already connected/connecting, updating callbacks only');
+        this.onVehicleUpdate = onVehicleUpdate;
+        this.onConnectionChange = onConnectionChange || null;
+        return;
+      }
+    }
+    
+    // Clear any pending reconnect
+    if (this.reconnectTimeout) {
+      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout = null;
+    }
+    
     this.apiKey = apiKey;
     this.onVehicleUpdate = onVehicleUpdate;
     this.onConnectionChange = onConnectionChange || null;
+    this.intentionalDisconnect = false;
+    this.isReconnecting = false;
+    this.reconnectAttempts = 0;
 
     if (this.ws) {
-      this.disconnect();
+      // Close existing connection without triggering reconnect
+      this.ws.onclose = null;
+      this.ws.onerror = null;
+      this.ws.close();
+      this.ws = null;
     }
 
-    const url = `${WEBSOCKET_URL}?key=${encodeURIComponent(apiKey)}`;
+    this.doConnect();
+  }
+
+  /**
+   * Internal method to establish WebSocket connection
+   */
+  private doConnect(): void {
+    if (this.intentionalDisconnect) {
+      console.log('[GeopsRealtime] Intentional disconnect active, not connecting');
+      return;
+    }
+
+    const url = `${WEBSOCKET_URL}?key=${encodeURIComponent(this.apiKey)}`;
     console.log('[GeopsRealtime] Connecting to WebSocket...');
 
     try {
       this.ws = new WebSocket(url);
 
       this.ws.onopen = () => {
-        console.log('[GeopsRealtime] WebSocket connected');
+        console.log('[GeopsRealtime] WebSocket connected successfully');
         this.isConnected = true;
+        // Don't reset reconnectAttempts here - wait until PONG proves connection is stable
+        this.lastPongReceived = Date.now();
         this.onConnectionChange?.(true);
+        
+        // Enable message buffering for efficiency (as seen in geOps demo)
+        // BUFFER <timeout_ms> <max_messages> - buffers messages for better performance
+        this.ws?.send('BUFFER 60 100');
+        console.log('[GeopsRealtime] Sent BUFFER 60 100');
+        
         this.startPingInterval();
         this.startInterpolation();
 
@@ -496,26 +661,32 @@ class GeopsRealtimeService {
 
       this.ws.onerror = (error) => {
         console.error('[GeopsRealtime] WebSocket error:', error);
+        // Don't handle here - let onclose deal with it
       };
 
       this.ws.onclose = (event) => {
-        console.log('[GeopsRealtime] WebSocket closed:', event.code, event.reason);
+        const wasConnected = this.isConnected;
+        console.log(`[GeopsRealtime] WebSocket closed: code=${event.code}, reason="${event.reason}", wasClean=${event.wasClean}`);
+        
         this.isConnected = false;
         this.onConnectionChange?.(false);
         this.stopPingInterval();
-        this.stopInterpolation();
+        this.clearStabilityTimer(); // Connection unstable, cancel stability timer
+        
+        // Only stop interpolation if we were actually connected (preserves data during brief disconnects)
+        if (!wasConnected) {
+          this.stopInterpolation();
+        }
 
-        // Attempt to reconnect after 5 seconds
-        this.reconnectTimeout = setTimeout(() => {
-          if (this.apiKey && this.onVehicleUpdate) {
-            console.log('[GeopsRealtime] Attempting to reconnect...');
-            this.connect(this.apiKey, this.onVehicleUpdate, this.onConnectionChange || undefined);
-          }
-        }, 5000);
+        // Attempt reconnection if not intentional
+        if (!this.intentionalDisconnect) {
+          this.scheduleReconnect();
+        }
       };
 
     } catch (error) {
       console.error('[GeopsRealtime] Failed to create WebSocket:', error);
+      this.scheduleReconnect();
     }
   }
 
@@ -523,6 +694,10 @@ class GeopsRealtimeService {
    * Disconnect from the WebSocket
    */
   disconnect(): void {
+    console.log('[GeopsRealtime] Disconnecting...');
+    this.intentionalDisconnect = true;
+    this.isReconnecting = false;
+    
     if (this.reconnectTimeout) {
       clearTimeout(this.reconnectTimeout);
       this.reconnectTimeout = null;
@@ -535,15 +710,18 @@ class GeopsRealtimeService {
 
     this.stopPingInterval();
     this.stopInterpolation();
+    this.clearStabilityTimer();
 
     if (this.ws) {
-      this.ws.onclose = null; // Prevent reconnection
+      this.ws.onclose = null; // Prevent reconnection handling
+      this.ws.onerror = null;
       this.ws.close();
       this.ws = null;
     }
 
     this.vehicles.clear();
     this.isConnected = false;
+    this.reconnectAttempts = 0;
     this.onConnectionChange?.(false);
   }
 
@@ -608,7 +786,43 @@ class GeopsRealtimeService {
   }
 
   /**
+   * Check if viewBounds is fully contained within subscribedBounds
+   */
+  private isViewContainedInSubscription(
+    viewBounds: { minX: number; minY: number; maxX: number; maxY: number },
+    subscribedBounds: { minX: number; minY: number; maxX: number; maxY: number }
+  ): boolean {
+    return viewBounds.minX >= subscribedBounds.minX &&
+           viewBounds.minY >= subscribedBounds.minY &&
+           viewBounds.maxX <= subscribedBounds.maxX &&
+           viewBounds.maxY <= subscribedBounds.maxY;
+  }
+
+  /**
+   * Expand bounds by a factor (e.g., 1.5 = 50% larger in each direction)
+   */
+  private expandBounds(
+    bounds: { minX: number; minY: number; maxX: number; maxY: number },
+    factor: number
+  ): { minX: number; minY: number; maxX: number; maxY: number } {
+    const width = bounds.maxX - bounds.minX;
+    const height = bounds.maxY - bounds.minY;
+    const expandX = width * (factor - 1) / 2;
+    const expandY = height * (factor - 1) / 2;
+    
+    return {
+      minX: bounds.minX - expandX,
+      minY: bounds.minY - expandY,
+      maxX: bounds.maxX + expandX,
+      maxY: bounds.maxY + expandY
+    };
+  }
+
+  /**
    * Update the bounding box for vehicle subscription (debounced)
+   * Per geOps docs: "choosing a bounding box bigger than what the user actually sees
+   * and sending a new command only when the user's view leaves this bounding box
+   * will help to reduce communication load"
    */
   updateBounds(bounds: Bounds, zoom: number): void {
     // Clear existing debounce
@@ -620,27 +834,45 @@ class GeopsRealtimeService {
     this.boundsDebounceTimeout = setTimeout(() => {
       const mercatorBounds = this.boundsToMercator(bounds);
       const shrunkBounds = this.shrinkBoundsForZoom(mercatorBounds, zoom);
-      const newBounds = { ...shrunkBounds, zoom };
+      const viewBounds = { ...shrunkBounds, zoom };
 
       if (this.isConnected) {
-        // Check if we have significant overlap with previous bounds
+        // Check if we need to send a new BBOX command
+        let needsUpdate = false;
+        let reason = '';
+        
+        if (!this.currentBounds) {
+          // No current bounds - need initial subscription
+          needsUpdate = true;
+          reason = 'initial subscription';
+        } else if (Math.abs(this.currentBounds.zoom - zoom) >= 1) {
+          // Zoom level changed by 1 or more - need to update for different vehicle density
+          needsUpdate = true;
+          reason = `zoom changed (${this.currentBounds.zoom} -> ${zoom})`;
+        } else if (!this.isViewContainedInSubscription(viewBounds, this.currentBounds)) {
+          // View has left the subscribed area
+          needsUpdate = true;
+          reason = 'view left subscribed bounds';
+        }
+        
+        if (!needsUpdate) {
+          console.debug('[GeopsRealtime] View still within subscribed bounds at same zoom, skipping BBOX update');
+          return;
+        }
+
+        // Subscribe to a larger area - expand by 50% so user can pan around
+        const expandedBounds = this.expandBounds(viewBounds, 1.5);
+        const newBounds = { ...expandedBounds, zoom };
+        
+        // Handle vehicle clearing based on how much the view changed
         const hasRouteFilter = !!this.selectedRouteFilter;
-        let shouldClearVehicles = true;
+        let shouldClearVehicles = false;
         
         if (this.previousBounds) {
           const overlap = this.calculateBoundsOverlap(this.previousBounds, newBounds);
-          
-          // If bounds overlap significantly (>50%), don't clear existing vehicles
-          // This prevents flicker when user is panning slowly or following a train
-          if (overlap > 0.5) {
-            shouldClearVehicles = false;
-            console.log(`[GeopsRealtime] Bounds overlap ${(overlap * 100).toFixed(0)}%, keeping existing vehicles`);
-          }
-          
-          // When following a specific route, never clear vehicles on bounds change
-          if (hasRouteFilter) {
-            shouldClearVehicles = false;
-            console.log(`[GeopsRealtime] Route filter active, preserving all vehicles`);
+          // Only clear if bounds changed dramatically (less than 30% overlap)
+          if (overlap < 0.3 && !hasRouteFilter) {
+            shouldClearVehicles = true;
           }
         }
         
@@ -652,9 +884,10 @@ class GeopsRealtimeService {
         this.previousBounds = this.currentBounds;
         this.currentBounds = newBounds;
         this.sendBboxCommand(this.currentBounds);
-        console.log(`[GeopsRealtime] Bounds updated, max vehicles: ${this.getMaxVehicles()}`);
+        console.log(`[GeopsRealtime] BBOX updated (${reason}), zoom: ${zoom}, max vehicles: ${this.getMaxVehicles()}`);
       } else {
-        this.currentBounds = newBounds;
+        // Not connected - just save the bounds for when we reconnect
+        this.currentBounds = { ...viewBounds, zoom };
       }
     }, BOUNDS_UPDATE_DEBOUNCE_MS);
   }
@@ -706,6 +939,25 @@ class GeopsRealtimeService {
   getVehicleCount(): number {
     return this.vehicles.size;
   }
+
+  /**
+   * Get connection health info for debugging
+   */
+  getConnectionHealth(): {
+    connected: boolean;
+    reconnectAttempts: number;
+    lastPongReceived: number;
+    timeSinceLastPong: number;
+    vehicleCount: number;
+  } {
+    return {
+      connected: this.isConnected,
+      reconnectAttempts: this.reconnectAttempts,
+      lastPongReceived: this.lastPongReceived,
+      timeSinceLastPong: this.lastPongReceived ? Date.now() - this.lastPongReceived : -1,
+      vehicleCount: this.vehicles.size
+    };
+  }
 }
 
 // Export singleton instance
@@ -713,4 +965,5 @@ export const geopsRealtimeService = new GeopsRealtimeService();
 
 // Also export the class for testing
 export { GeopsRealtimeService };
+
 

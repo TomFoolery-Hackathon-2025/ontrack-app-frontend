@@ -1,6 +1,6 @@
 import { Station, Route, RouteStation, SparqlResponse } from '../types';
 
-const SPARQL_ENDPOINT = 'http://localhost:3030/gtfs/query';
+const SPARQL_ENDPOINT = "https://knowledge-graph.tail8597fd.ts.net/gtfs/query";
 
 // Helper to handle the fetch
 export async function executeQuery(query: string): Promise<SparqlResponse> {
@@ -70,7 +70,7 @@ export const fetchAllRoutes = async (): Promise<Route[]> => {
     PREFIX ex: <http://example.org/gtfs-de/>
     PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 
-    SELECT ?route ?id ?name ?shortName ?color ?textColor ?type
+    SELECT ?route ?id ?name ?shortName ?color ?textColor ?type ?agencyName
     WHERE {
       ?route a ex:Route ;
              rdfs:label ?name .
@@ -78,6 +78,10 @@ export const fetchAllRoutes = async (): Promise<Route[]> => {
       OPTIONAL { ?route ex:routeColor ?color }
       OPTIONAL { ?route ex:routeTextColor ?textColor }
       OPTIONAL { ?route ex:routeType ?type }
+      OPTIONAL { 
+        ?route ex:agency ?agency .
+        ?agency rdfs:label ?agencyName .
+      }
     }
     LIMIT 50
   `;
@@ -91,7 +95,8 @@ export const fetchAllRoutes = async (): Promise<Route[]> => {
       shortName: b.name.value, // Sometimes shortname is label
       color: b.color ? `#${b.color.value}` : '#0065BD',
       textColor: b.textColor ? `#${b.textColor.value}` : '#FFFFFF',
-      type: b.type ? b.type.value : undefined
+      type: b.type ? b.type.value : undefined,
+      agency: b.agencyName ? b.agencyName.value : undefined
     }));
   } catch (e) {
     console.error("Failed to fetch routes", e);
@@ -199,7 +204,7 @@ export const fetchRoutesForStation = async (stationUri: string): Promise<Route[]
     PREFIX ex: <http://example.org/gtfs-de/>
     PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 
-    SELECT DISTINCT ?route ?id ?name ?shortName ?color ?textColor ?type
+    SELECT DISTINCT ?route ?id ?name ?shortName ?color ?textColor ?type ?agencyName
     WHERE {
       ?rs a ex:RouteStation ;
           ex:station <${stationUri}> ;
@@ -210,6 +215,10 @@ export const fetchRoutesForStation = async (stationUri: string): Promise<Route[]
       OPTIONAL { ?route ex:routeColor ?color }
       OPTIONAL { ?route ex:routeTextColor ?textColor }
       OPTIONAL { ?route ex:routeType ?type }
+      OPTIONAL { 
+        ?route ex:agency ?agency .
+        ?agency rdfs:label ?agencyName .
+      }
     }
     LIMIT 50
   `;
@@ -223,7 +232,8 @@ export const fetchRoutesForStation = async (stationUri: string): Promise<Route[]
       shortName: b.name.value,
       color: b.color ? `#${b.color.value}` : '#0065BD',
       textColor: b.textColor ? `#${b.textColor.value}` : '#FFFFFF',
-      type: b.type ? b.type.value : undefined
+      type: b.type ? b.type.value : undefined,
+      agency: b.agencyName ? b.agencyName.value : undefined
     }));
   } catch (e) {
     console.error("Failed to fetch routes for station", e);

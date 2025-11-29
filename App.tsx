@@ -1,7 +1,6 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import TransportMap from './components/TransportMap';
 import Sidebar from './components/Sidebar';
-import ChatAssistant from './components/ChatAssistant';
 import { fetchAllStations, fetchAllRoutes, fetchRoutePath } from './services/sparqlService';
 import { getCachedRoute, getMotForRouteType, createFallbackGeometry } from './services/routingService';
 import { geopsRealtimeService } from './services/geopsRealtimeService';
@@ -11,6 +10,333 @@ import SparqlQueryView from './components/SparqlQueryView';
 
 // geOps API Key - Used for both Routing and Realtime APIs
 const GEOPS_API_KEY = (import.meta as any).env?.VITE_GEOPS_API_KEY || 'YOUR_GEOPS_API_KEY';
+
+import { Departure } from './types';
+import { getDepartures } from './services/realtimeService';
+
+// Station Info Panel - shows when a station is clicked
+interface StationInfoPanelProps {
+  station: Station;
+  stationRoutes: Route[];
+  onClose: () => void;
+  onSelectRoute: (route: Route) => void;
+}
+
+const StationInfoPanel: React.FC<StationInfoPanelProps> = ({ 
+  station, 
+  stationRoutes, 
+  onClose, 
+  onSelectRoute 
+}) => {
+  const [departures, setDepartures] = useState<Departure[]>([]);
+  const [loadingDepartures, setLoadingDepartures] = useState(false);
+
+  useEffect(() => {
+    setLoadingDepartures(true);
+    getDepartures(station).then(deps => {
+      setDepartures(deps);
+      setLoadingDepartures(false);
+    });
+
+    // Auto-refresh every minute
+    const interval = setInterval(() => {
+      getDepartures(station).then(setDepartures);
+    }, 60000);
+
+    return () => clearInterval(interval);
+  }, [station]);
+
+  const formatTime = (isoString: string) => {
+    const date = new Date(isoString);
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  };
+
+  const getDelayColor = (delay: number) => {
+    if (delay > 5) return 'text-red-500';
+    if (delay > 0) return 'text-orange-400';
+    return 'text-green-400';
+  };
+
+  // Group routes by type
+  const groupedRoutes = useMemo(() => {
+    return stationRoutes.reduce((acc, route) => {
+      let typeName = route.type || 'Other';
+      if (route.shortName.startsWith('ICE')) {
+        typeName = 'ICE';
+      }
+      if (!acc[typeName]) acc[typeName] = [];
+      acc[typeName].push(route);
+      return acc;
+    }, {} as Record<string, Route[]>);
+  }, [stationRoutes]);
+
+  // Calculate agency distribution for pie chart
+  const agencyDistribution = useMemo(() => {
+    if (!stationRoutes || stationRoutes.length === 0) return [];
+
+    const counts: Record<string, number> = {};
+    let total = 0;
+
+    stationRoutes.forEach(route => {
+      const agency = route.agency || 'Unknown Agency';
+      counts[agency] = (counts[agency] || 0) + 1;
+      total++;
+    });
+
+    // Convert to array and sort by count descending
+    return Object.entries(counts)
+      .map(([name, count]) => ({ name, count, percentage: (count / total) * 100 }))
+      .sort((a, b) => b.count - a.count);
+  }, [stationRoutes]);
+
+  // Generate pie chart segments
+  const pieSegments = useMemo(() => {
+    let cumulativePercent = 0;
+    const colors = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#6366F1', '#14B8A6'];
+    
+    return agencyDistribution.map((item, index) => {
+      const startPercent = cumulativePercent;
+      const endPercent = cumulativePercent + item.percentage;
+      cumulativePercent = endPercent;
+
+      // Calculate coordinates (radius 1)
+      // Adjust start angle to -90 deg (top)
+      const startRad = 2 * Math.PI * (startPercent / 100) - Math.PI / 2;
+      const endRad = 2 * Math.PI * (endPercent / 100) - Math.PI / 2;
+
+      const x1 = Math.cos(startRad);
+      const y1 = Math.sin(startRad);
+      const x2 = Math.cos(endRad);
+      const y2 = Math.sin(endRad);
+
+      // Determine if arc is > 180 degrees
+      const largeArcFlag = item.percentage > 50 ? 1 : 0;
+
+      // SVG Path
+      const pathData = `M 0 0 L ${x1} ${y1} A 1 1 0 ${largeArcFlag} 1 ${x2} ${y2} Z`;
+      
+      return { ...item, pathData, color: colors[index % colors.length] };
+    });
+  }, [agencyDistribution]);
+
+  return (
+    <div className="absolute left-4 top-20 w-80 bg-slate-900/95 backdrop-blur-md border border-slate-700/50 rounded-xl shadow-2xl z-30 overflow-hidden animate-in slide-in-from-left duration-200">
+      {/* Header */}
+      <div className="p-4 border-b border-slate-700/50 bg-slate-800/50">
+        <div className="flex justify-between items-start">
+          <div className="flex-1 min-w-0">
+            <h3 className="font-bold text-lg text-white truncate">{station.name}</h3>
+            <div className="mt-1 text-xs text-slate-400 flex gap-3">
+              <span>Lat: {station.lat.toFixed(4)}</span>
+              <span>Lng: {station.lng.toFixed(4)}</span>
+            </div>
+          </div>
+          <button 
+            onClick={onClose} 
+            className="text-slate-400 hover:text-white p-1 hover:bg-slate-700 rounded transition-colors"
+          >
+            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      {/* Content */}
+      <div className="max-h-[60vh] overflow-y-auto">
+        {/* Routes at this station */}
+        <div className="p-4 border-b border-slate-700/50">
+          <h4 className="text-xs font-semibold text-slate-400 mb-3 uppercase tracking-wider">Routes at this station</h4>
+          
+          {stationRoutes.length > 0 ? (
+            Object.entries(groupedRoutes)
+              .sort(([a], [b]) => {
+                if (a === 'ICE') return -1;
+                if (b === 'ICE') return 1;
+                return a.localeCompare(b);
+              })
+              .map(([type, typeRoutes]) => (
+                <div key={type} className="mb-3 last:mb-0">
+                  <h5 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                    {type}
+                  </h5>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(typeRoutes as Route[]).map(route => {
+                      const isICE = route.shortName.startsWith('ICE');
+                      const bgColor = isICE ? '#ef4444' : (route.color || '#3b82f6');
+                      const iceNumber = isICE ? route.shortName.replace('ICE', '').trim() : '';
+                      
+                      return (
+                        <button 
+                          key={route.uri}
+                          onClick={() => onSelectRoute(route)}
+                          className="px-2 py-1 rounded text-xs font-bold text-white hover:opacity-80 transition-opacity shadow-sm flex items-center justify-center gap-1"
+                          style={{ backgroundColor: bgColor, color: route.textColor || '#fff' }}
+                          title={route.name}
+                        >
+                          {isICE ? (
+                            <>
+                              <img src="/ice_logo.png" alt="ICE" className="h-3 w-auto object-contain invert brightness-0" />
+                              <span>{iceNumber}</span>
+                            </>
+                          ) : (
+                            route.shortName
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))
+          ) : (
+            <span className="text-xs text-slate-500">Loading routes...</span>
+          )}
+        </div>
+
+        {/* Agency Distribution Chart */}
+        {pieSegments.length > 0 && (
+          <div className="p-4 border-b border-slate-700/50">
+            <h4 className="text-xs font-semibold text-slate-400 mb-3 uppercase tracking-wider">Agency Distribution</h4>
+            <div className="flex gap-4 items-center">
+              {/* Chart */}
+              <div className="relative w-20 h-20 flex-shrink-0">
+                <svg viewBox="-1 -1 2 2" className="w-full h-full transform -rotate-90">
+                  {pieSegments.length === 1 ? (
+                     <circle cx="0" cy="0" r="1" fill={pieSegments[0].color} />
+                  ) : (
+                    pieSegments.map((segment, i) => (
+                      <path key={i} d={segment.pathData} fill={segment.color} stroke="rgba(15, 23, 42, 0.95)" strokeWidth="0.05" />
+                    ))
+                  )}
+                </svg>
+                {/* Donut Hole */}
+                <div className="absolute inset-0 m-auto w-10 h-10 bg-slate-900/95 rounded-full flex items-center justify-center">
+                  <span className="text-[10px] font-bold text-slate-400">{agencyDistribution.length}</span>
+                </div>
+              </div>
+              
+              {/* Legend */}
+              <div className="flex-1 min-w-0 overflow-hidden">
+                <div className="flex flex-col gap-1">
+                  {pieSegments.slice(0, 4).map((segment, i) => (
+                    <div key={i} className="flex items-center gap-2 text-[10px] text-slate-300">
+                      <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: segment.color }} />
+                      <span className="truncate flex-1" title={segment.name}>{segment.name}</span>
+                      <span className="text-slate-500">{Math.round(segment.percentage)}%</span>
+                    </div>
+                  ))}
+                  {pieSegments.length > 4 && (
+                    <div className="text-[10px] text-slate-500 pl-4 italic">
+                      + {pieSegments.length - 4} more...
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Live Departures */}
+        <div className="p-4">
+          <div className="flex justify-between items-center mb-3">
+            <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Live Departures</h4>
+            {loadingDepartures && <span className="text-[10px] text-emerald-400 animate-pulse">Updating...</span>}
+          </div>
+          
+          <div className="space-y-2">
+            {departures.length > 0 ? departures.slice(0, 8).map((dep, idx) => (
+              <div key={idx} className="flex justify-between items-center text-sm bg-slate-800/50 p-2 rounded-lg border border-slate-700/50">
+                <div className="flex items-center gap-2 overflow-hidden">
+                  <span className="font-bold text-white bg-slate-700 px-1.5 py-0.5 rounded text-xs min-w-[2.5em] text-center">
+                    {dep.line}
+                  </span>
+                  <span className="text-slate-300 truncate text-xs" title={dep.direction}>
+                    {dep.direction}
+                  </span>
+                </div>
+                <div className="text-right min-w-[60px]">
+                  <div className="text-white font-mono text-xs">{formatTime(dep.time)}</div>
+                  {dep.delay !== 0 && (
+                    <div className={`text-[10px] font-bold ${getDelayColor(dep.delay)}`}>
+                      {dep.delay > 0 ? `+${dep.delay}` : dep.delay} min
+                    </div>
+                  )}
+                </div>
+              </div>
+            )) : (
+              <div className="text-xs text-slate-500 text-center py-2">
+                {loadingDepartures ? 'Loading live data...' : 'No departures found'}
+              </div>
+            )}
+          </div>
+          
+          <div className="mt-3 text-[10px] text-slate-600 text-center">
+            Data provided by Deutsche Bahn API
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// All vehicle types with their colors and display labels
+const VEHICLE_TYPE_CONFIG: Record<string, { label: string; color: string }> = {
+  'rail': { label: 'Train', color: '#DC2626' },       // Red
+  'subway': { label: 'Subway', color: '#2563EB' },    // Blue
+  'tram': { label: 'Tram', color: '#16A34A' },        // Green
+  'bus': { label: 'Bus', color: '#9333EA' },          // Purple
+  'ferry': { label: 'Ferry', color: '#0891B2' },      // Cyan
+  'coach': { label: 'Coach', color: '#EA580C' },      // Orange
+  'gondola': { label: 'Gondola', color: '#F59E0B' },  // Amber
+  'funicular': { label: 'Funicular', color: '#EC4899' }, // Pink
+};
+
+// Legend component for the map - dynamically shows only visible vehicle types
+const MapLegend: React.FC<{ vehicles: LiveVehicle[] }> = ({ vehicles }) => {
+  // Get unique vehicle types currently visible on the map
+  const visibleTypes = useMemo(() => {
+    const types = new Set<string>();
+    vehicles.forEach(v => {
+      if (v.type) {
+        types.add(v.type);
+      }
+    });
+    return Array.from(types);
+  }, [vehicles]);
+
+  // Don't show legend if no vehicles are visible
+  if (visibleTypes.length === 0) {
+    return null;
+  }
+
+  // Sort by a consistent order for stability
+  const typeOrder = ['rail', 'subway', 'tram', 'bus', 'coach', 'ferry', 'gondola', 'funicular'];
+  const sortedTypes = visibleTypes.sort((a, b) => {
+    const aIndex = typeOrder.indexOf(a);
+    const bIndex = typeOrder.indexOf(b);
+    return (aIndex === -1 ? 999 : aIndex) - (bIndex === -1 ? 999 : bIndex);
+  });
+
+  return (
+    <div className="absolute bottom-6 right-6 bg-slate-900/90 backdrop-blur-md border border-slate-700/50 rounded-lg px-4 py-3 z-20 shadow-xl">
+      <h4 className="text-xs font-semibold text-slate-400 mb-2 uppercase tracking-wider">Legend</h4>
+      <div className="space-y-1.5">
+        {sortedTypes.map((type) => {
+          const config = VEHICLE_TYPE_CONFIG[type] || { label: type, color: '#6B7280' };
+          return (
+            <div key={type} className="flex items-center gap-2">
+              <div 
+                className="w-3 h-3 rounded-full" 
+                style={{ backgroundColor: config.color }}
+              />
+              <span className="text-sm text-white">{config.label}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
 
 function App() {
   const [view, setView] = useState<'map' | 'sparql'>('map');
@@ -26,6 +352,21 @@ function App() {
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [currentBounds, setCurrentBounds] = useState<Bounds | null>(null);
   const [currentZoom, setCurrentZoom] = useState(6);
+  
+  // Transit layer state - persisted in localStorage
+  const [showTransitLayer, setShowTransitLayer] = useState(() => {
+    const saved = localStorage.getItem('transgraph-transit-layer');
+    return saved !== null ? JSON.parse(saved) : false;
+  });
+
+  // Persist transit layer preference
+  useEffect(() => {
+    localStorage.setItem('transgraph-transit-layer', JSON.stringify(showTransitLayer));
+  }, [showTransitLayer]);
+
+  const toggleTransitLayer = useCallback(() => {
+    setShowTransitLayer((prev: boolean) => !prev);
+  }, []);
 
   // Initial Data Load from SPARQL Endpoint
   useEffect(() => {
@@ -112,6 +453,9 @@ function App() {
     console.log('[App] Realtime connection:', connected ? 'connected' : 'disconnected');
   }, []);
 
+  // Track if we've initialized the connection (prevents React StrictMode double-connect)
+  const connectionInitialized = useRef(false);
+
   // Connect to geOps Realtime WebSocket for live vehicle tracking
   useEffect(() => {
     if (!GEOPS_API_KEY || GEOPS_API_KEY === 'YOUR_GEOPS_API_KEY') {
@@ -119,12 +463,16 @@ function App() {
       return;
     }
 
-    console.log('[App] Connecting to geOps Realtime API...');
-    geopsRealtimeService.connect(GEOPS_API_KEY, handleVehicleUpdate, handleConnectionChange);
+    // Only connect once - the service handles reconnections internally
+    if (!connectionInitialized.current) {
+      connectionInitialized.current = true;
+      console.log('[App] Connecting to geOps Realtime API...');
+      geopsRealtimeService.connect(GEOPS_API_KEY, handleVehicleUpdate, handleConnectionChange);
+    }
 
     return () => {
-      console.log('[App] Disconnecting from geOps Realtime API...');
-      geopsRealtimeService.disconnect();
+      // Only disconnect on actual unmount, not StrictMode cleanup
+      // The service will handle reconnections
     };
   }, [handleVehicleUpdate, handleConnectionChange]);
 
@@ -178,7 +526,7 @@ function App() {
   return (
     <div className="relative w-full h-screen bg-slate-900 overflow-hidden">
       
-      {/* Sidebar */}
+      {/* Top Navigation */}
       <Sidebar 
         routes={routes} 
         activeRoute={activeRoute} 
@@ -189,44 +537,54 @@ function App() {
         stationRoutes={stationRoutes}
         currentView={view}
         onViewChange={setView}
+        showTransitLayer={showTransitLayer}
+        onToggleTransitLayer={toggleTransitLayer}
       />
 
       {/* Main Content Area */}
-      <div className="absolute inset-0 z-0">
+      <div className="absolute inset-0 pt-14 z-0">
         {view === 'map' && (
-          <TransportMap 
-              stations={activeRoute ? routePath : stations} 
-              activeRoute={activeRoute}
-              routePath={routePath}
-              routeGeometry={routeGeometry}
-              vehicles={liveVehicles}
-              onStationClick={handleStationClick}
-              onMapChange={handleMapChange}
-              selectedStation={selectedStation}
-          />
+          <>
+            <TransportMap 
+                stations={activeRoute ? routePath : stations} 
+                activeRoute={activeRoute}
+                routePath={routePath}
+                routeGeometry={routeGeometry}
+                vehicles={liveVehicles}
+                onStationClick={handleStationClick}
+                onMapChange={handleMapChange}
+                selectedStation={selectedStation}
+                showTransitLayer={showTransitLayer}
+            />
+            <MapLegend vehicles={liveVehicles} />
+            
+            {/* Station Info Panel */}
+            {selectedStation && (
+              <StationInfoPanel
+                station={selectedStation}
+                stationRoutes={stationRoutes}
+                onClose={handleReset}
+                onSelectRoute={setActiveRoute}
+              />
+            )}
+          </>
         )}
         {view === 'sparql' && (
-          <div className="w-full h-full pl-80">
+          <div className="w-full h-full">
             <SparqlQueryView />
           </div>
         )}
       </div>
 
-      {/* AI Assistant - Only show on map view for now or keep it? Let's keep it but maybe hide if it overlaps */}
-      {view === 'map' && <ChatAssistant routes={routes} stations={stations} />}
 
       {/* Realtime Connection Status */}
-      <div className="absolute top-2 right-2 flex flex-col gap-1 pointer-events-none z-10">
+      <div className="absolute top-16 right-4 flex flex-col gap-1 pointer-events-none z-10">
         <div className={`flex items-center gap-2 px-2 py-1 rounded text-xs ${
           realtimeConnected ? 'bg-green-500/80 text-white' : 'bg-gray-500/80 text-gray-200'
         }`}>
           <span className={`w-2 h-2 rounded-full ${realtimeConnected ? 'bg-white animate-pulse' : 'bg-gray-400'}`} />
           {realtimeConnected ? `Live: ${liveVehicles.length} vehicles` : 'Realtime: Disconnected'}
         </div>
-        {/* Info Warning for Mixed Content (Dev only) */}
-        <span className="text-[10px] text-yellow-500 bg-black/50 px-2 py-1 rounded opacity-50">
-            ⚠ Ensure HTTP allowed for 10.1.196.117
-        </span>
       </div>
     </div>
   );

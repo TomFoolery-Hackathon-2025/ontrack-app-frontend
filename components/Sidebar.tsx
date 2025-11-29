@@ -1,9 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { Route, Station, Departure } from '../types';
-import { getDepartures } from '../services/realtimeService';
+import React, { useState, useEffect } from 'react';
+import { Route, Station } from '../types';
 import { searchStations } from '../services/sparqlService';
 
-interface SidebarProps {
+interface TopNavProps {
   routes: Route[];
   activeRoute: Route | null;
   onSelectRoute: (route: Route) => void;
@@ -13,44 +12,20 @@ interface SidebarProps {
   stationRoutes?: Route[];
   currentView: 'map' | 'sparql';
   onViewChange: (view: 'map' | 'sparql') => void;
+  showTransitLayer: boolean;
+  onToggleTransitLayer: () => void;
 }
 
-const Sidebar: React.FC<SidebarProps> = ({ 
-  routes, 
-  activeRoute, 
-  onSelectRoute,
-  onSelectStation,
-  onReset,
-  selectedStation,
-  stationRoutes = [],
+const Sidebar: React.FC<TopNavProps> = ({ 
   currentView,
-  onViewChange
+  onViewChange,
+  onSelectStation,
+  showTransitLayer,
+  onToggleTransitLayer
 }) => {
-  const [departures, setDepartures] = useState<Departure[]>([]);
-  const [loadingDepartures, setLoadingDepartures] = useState(false);
-
-  // Station Search State
   const [stationQuery, setStationQuery] = useState('');
   const [stationSuggestions, setStationSuggestions] = useState<Station[]>([]);
-
-  useEffect(() => {
-    if (selectedStation) {
-        setLoadingDepartures(true);
-        getDepartures(selectedStation).then(deps => {
-            setDepartures(deps);
-            setLoadingDepartures(false);
-        });
-
-        // Auto-refresh every minute
-        const interval = setInterval(() => {
-            getDepartures(selectedStation).then(setDepartures);
-        }, 60000);
-
-        return () => clearInterval(interval);
-    } else {
-        setDepartures([]);
-    }
-  }, [selectedStation]);
+  const [showSettings, setShowSettings] = useState(false);
 
   // Debounce search for stations
   useEffect(() => {
@@ -66,287 +41,161 @@ const Sidebar: React.FC<SidebarProps> = ({
   }, [stationQuery]);
 
   const handleStationSelect = (station: Station) => {
-      onSelectStation(station);
-      setStationQuery('');
-      setStationSuggestions([]);
-  };
-
-  const formatTime = (isoString: string) => {
-    const date = new Date(isoString);
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  };
-
-  const getDelayColor = (delay: number) => {
-    if (delay > 5) return 'text-red-500';
-    if (delay > 0) return 'text-orange-400';
-    return 'text-green-400';
+    onSelectStation(station);
+    setStationQuery('');
+    setStationSuggestions([]);
   };
 
   return (
-    <div className="absolute left-4 top-4 bottom-4 w-80 bg-slate-900/90 backdrop-blur-md border border-slate-700 rounded-xl flex flex-col shadow-2xl overflow-hidden z-10 transition-all">
-      <div className="p-5 border-b border-slate-700 bg-slate-800/50">
-        <h1 className="text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-teal-400">
-            TransGraph
-        </h1>
-        <p className="text-xs text-slate-400 mt-1">Knowledge Graph Dashboard</p>
-        
-        {/* Navigation Tabs */}
-        <div className="flex mt-4 bg-slate-800 rounded-lg p-1 border border-slate-700 gap-1">
-            <button 
-                onClick={() => onViewChange('map')}
-                className={`flex-1 py-1.5 text-[10px] font-bold rounded-md transition-all ${
-                    currentView === 'map' 
-                    ? 'bg-blue-600 text-white shadow-sm' 
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-700/50'
-                }`}
-            >
-                Map
-            </button>
-            <button 
-                onClick={() => onViewChange('sparql')}
-                className={`flex-1 py-1.5 text-[10px] font-bold rounded-md transition-all ${
-                    currentView === 'sparql' 
-                    ? 'bg-teal-600 text-white shadow-sm' 
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-700/50'
-                }`}
-            >
-                SPARQL
-            </button>
+    <header className="absolute top-0 left-0 right-0 h-14 bg-slate-900/95 backdrop-blur-md border-b border-slate-700/50 flex items-center px-4 gap-4 z-50">
+      {/* Logo */}
+      <div className="flex items-center gap-2 mr-2">
+        <div className="relative">
+          <svg 
+            viewBox="0 0 24 24" 
+            className="w-7 h-7 text-emerald-400"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+          </svg>
         </div>
+        <span className="text-lg font-bold text-white tracking-tight">TransGraph</span>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      {/* Navigation Items */}
+      <nav className="flex items-center gap-1">
+        <button
+          onClick={() => onViewChange('map')}
+          className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
+            currentView === 'map'
+              ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+              : 'text-slate-400 hover:text-white hover:bg-slate-800'
+          }`}
+        >
+          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+          </svg>
+          Map
+        </button>
+
+        <button
+          onClick={() => onViewChange('map')}
+          className="flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition-all"
+        >
+          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M4 5a1 1 0 011-1h14a1 1 0 011 1v2a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM4 13a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H5a1 1 0 01-1-1v-6zM16 13a1 1 0 011-1h2a1 1 0 011 1v6a1 1 0 01-1 1h-2a1 1 0 01-1-1v-6z" />
+          </svg>
+          Dashboard
+        </button>
+
+        <button
+          onClick={() => onViewChange('sparql')}
+          className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
+            currentView === 'sparql'
+              ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+              : 'text-slate-400 hover:text-white hover:bg-slate-800'
+          }`}
+        >
+          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+          </svg>
+          SPARQL Editor
+        </button>
+      </nav>
+
+      {/* Spacer */}
+      <div className="flex-1" />
+
+      {/* Search Bar */}
+      <div className="relative w-64">
+        <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none">
+          <svg className="w-4 h-4 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+          </svg>
+        </div>
+        <input
+          type="text"
+          value={stationQuery}
+          onChange={(e) => setStationQuery(e.target.value)}
+          placeholder="Search..."
+          className="w-full bg-slate-800/80 border border-slate-700 rounded-lg pl-10 pr-4 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/20 focus:outline-none transition-all"
+        />
         
-        {/* Connection Status Mock */}
-        <div className="flex items-center space-x-2 text-xs text-green-400 mb-4 bg-green-900/20 p-2 rounded border border-green-800">
-            <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
-            <span>Connected to SPARQL Endpoint</span>
-        </div>
-
-        {/* Station Search Input */}
-        <div className="relative mb-4">
-            <input
-                type="text"
-                value={stationQuery}
-                onChange={(e) => setStationQuery(e.target.value)}
-                placeholder="Search for a station..."
-                className="w-full bg-slate-800 border border-slate-600 rounded p-2 text-xs text-white focus:border-blue-500 focus:outline-none"
-            />
-            {stationSuggestions.length > 0 && (
-                <ul className="absolute z-50 left-0 right-0 mt-1 bg-slate-800 border border-slate-600 rounded shadow-xl max-h-60 overflow-y-auto">
-                    {stationSuggestions.map(s => (
-                        <li 
-                            key={s.uri} 
-                            onClick={() => handleStationSelect(s)}
-                            className="p-2 hover:bg-slate-700 cursor-pointer text-xs border-b border-slate-700/50 last:border-0 text-slate-200"
-                        >
-                            {s.name}
-                        </li>
-                    ))}
-                </ul>
-            )}
-        </div>
-
-        {selectedStation ? (
-             <div className="bg-slate-800 p-4 rounded-lg border border-slate-600 mb-4 animate-fadeIn">
-                <div className="flex justify-between items-start">
-                    <h3 className="font-bold text-lg text-white">{selectedStation.name}</h3>
-                    <button onClick={onReset} className="text-slate-400 hover:text-white">&times;</button>
-                </div>
-                <div className="mt-2 text-sm text-slate-300 grid grid-cols-2 gap-2">
-                    <div>
-                        <span className="text-slate-500 block text-xs">Lat</span>
-                        {selectedStation.lat.toFixed(4)}
-                    </div>
-                    <div>
-                        <span className="text-slate-500 block text-xs">Lng</span>
-                        {selectedStation.lng.toFixed(4)}
-                    </div>
-                </div>
-                
-                {/* Station Routes */}
-                <div className="mt-4 pt-3 border-t border-slate-700">
-                    <p className="text-xs text-slate-400 mb-2">Routes at this station</p>
-                    
-                    {stationRoutes && stationRoutes.length > 0 ? (
-                        Object.entries(
-                            stationRoutes.reduce((acc, route) => {
-                                let typeName = route.type || 'Other';
-                                if (route.shortName.startsWith('ICE')) {
-                                    typeName = 'ICE';
-                                }
-                                if (!acc[typeName]) acc[typeName] = [];
-                                acc[typeName].push(route);
-                                return acc;
-                            }, {} as Record<string, Route[]>)
-                        ).sort(([a], [b]) => {
-                            if (a === 'ICE') return -1;
-                            if (b === 'ICE') return 1;
-                            return a.localeCompare(b);
-                        }).map(([type, typeRoutes]) => (
-                            <div key={type} className="mb-3 last:mb-0">
-                                <h4 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                                    {type}
-                                </h4>
-                                <div className="flex flex-wrap gap-2">
-                                    {(typeRoutes as Route[]).map(route => {
-                                        const isICE = route.shortName.startsWith('ICE');
-                                        const bgColor = isICE ? '#ef4444' : (route.color || '#333');
-                                        const iceNumber = isICE ? route.shortName.replace('ICE', '').trim() : '';
-                                        
-                                        return (
-                                        <button 
-                                            key={route.uri}
-                                            onClick={() => onSelectRoute(route)}
-                                            className={`px-2 py-1 rounded text-xs font-bold text-white hover:opacity-80 transition-opacity shadow-sm flex items-center justify-center gap-1 ${isICE ? 'pl-1 pr-2' : ''}`}
-                                            style={{ backgroundColor: bgColor, color: route.textColor || '#fff' }}
-                                            title={route.name}
-                                        >
-                                            {isICE ? (
-                                                <>
-                                                    <img src="/ice_logo.png" alt="ICE" className="h-3 w-auto object-contain invert brightness-0" />
-                                                    <span>{iceNumber}</span>
-                                                </>
-                                            ) : (
-                                                route.shortName
-                                            )}
-                                        </button>
-                                    )})}
-                                </div>
-                            </div>
-                        ))
-                    ) : (
-                        <span className="text-xs text-slate-500">Loading routes...</span>
-                    )}
-                </div>
-
-                {/* Real-time Departures */}
-                <div className="mt-4 pt-3 border-t border-slate-700">
-                    <div className="flex justify-between items-center mb-2">
-                        <p className="text-xs text-slate-400">Live Departures</p>
-                        {loadingDepartures && <span className="text-[10px] text-blue-400 animate-pulse">Updating...</span>}
-                    </div>
-                    
-                    <div className="mt-2 space-y-2 max-h-60 overflow-y-auto pr-1 custom-scrollbar">
-                        {departures.length > 0 ? departures.map((dep, idx) => (
-                            <div key={idx} className="flex justify-between items-center text-sm bg-slate-700/30 p-2 rounded border border-slate-700/50">
-                                <div className="flex items-center space-x-2 overflow-hidden">
-                                    <span className="font-bold text-white bg-slate-600 px-1.5 py-0.5 rounded text-xs min-w-[2.5em] text-center">
-                                        {dep.line}
-                                    </span>
-                                    <span className="text-slate-300 truncate text-xs" title={dep.direction}>
-                                        {dep.direction}
-                                    </span>
-                                </div>
-                                <div className="text-right min-w-[60px]">
-                                    <div className="text-white font-mono text-xs">{formatTime(dep.time)}</div>
-                                    {dep.delay !== 0 && (
-                                        <div className={`text-[10px] font-bold ${getDelayColor(dep.delay)}`}>
-                                            {dep.delay > 0 ? `+${dep.delay}` : dep.delay} min
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        )) : (
-                            <div className="text-xs text-slate-500 text-center py-2">
-                                {loadingDepartures ? 'Loading live data...' : 'No departures found'}
-                            </div>
-                        )}
-                    </div>
-                    <div className="mt-2 text-[10px] text-slate-600 text-center">
-                        Data provided by Deutsche Bahn API
-                    </div>
-                </div>
-             </div>
-        ) : (
-            <div className="space-y-6">
-                {/* Grouped Routes List */}
-                {(() => {
-                    const groupedRoutes = routes.reduce((acc, route) => {
-                        let typeName = route.type || 'Other';
-                        // Custom grouping for ICE
-                        if (route.shortName.startsWith('ICE')) {
-                            typeName = 'ICE';
-                        }
-                        
-                        if (!acc[typeName]) acc[typeName] = [];
-                        acc[typeName].push(route);
-                        return acc;
-                    }, {} as Record<string, Route[]>);
-
-                    return Object.entries(groupedRoutes)
-                        .sort(([a], [b]) => {
-                            // Custom sort to put ICE near Rail or at top
-                            if (a === 'ICE') return -1;
-                            if (b === 'ICE') return 1;
-                            return a.localeCompare(b);
-                        })
-                        .map(([type, typeRoutes]) => (
-                            <div key={type}>
-                                <h3 className="text-xs font-bold text-slate-500 mb-2 uppercase tracking-wider sticky top-0 bg-slate-900/95 py-1 backdrop-blur-sm z-10">
-                                    {type}
-                                </h3>
-                                <div className="space-y-2">
-                                    {(typeRoutes as Route[]).map(route => {
-                                        const isICE = route.shortName.startsWith('ICE');
-                                        const bgColor = isICE ? '#ef4444' : (route.color || '#3b82f6'); // Red for ICE
-                                        const iceNumber = isICE ? route.shortName.replace('ICE', '').trim() : '';
-                                        
-                                        return (
-                                        <button
-                                            key={route.uri}
-                                            onClick={() => onSelectRoute(route)}
-                                            className={`w-full text-left p-3 rounded-lg border transition-all flex items-center gap-3 group ${
-                                                activeRoute?.uri === route.uri 
-                                                ? 'bg-blue-600/20 border-blue-500/50 shadow-[0_0_15px_rgba(59,130,246,0.2)]' 
-                                                : 'bg-slate-800 hover:bg-slate-700 border-slate-700'
-                                            }`}
-                                        >
-                                            <div 
-                                                className={`h-10 rounded-lg flex items-center justify-center font-bold text-sm shadow-md transition-transform group-hover:scale-105 overflow-hidden ${isICE ? 'w-auto px-2 gap-1' : 'w-10'}`}
-                                                style={{ backgroundColor: bgColor, color: route.textColor || '#fff' }}
-                                            >
-                                                {isICE ? (
-                                                    <>
-                                                        <img src="/ice_logo.png" alt="ICE" className="h-4 w-auto object-contain invert brightness-0" />
-                                                        <span>{iceNumber}</span>
-                                                    </>
-                                                ) : (
-                                                    route.shortName.substring(0, 3)
-                                                )}
-                                            </div>
-                                            <div className="flex-1 min-w-0">
-                                                <div className={`font-semibold truncate ${
-                                                    activeRoute?.uri === route.uri ? 'text-blue-400' : 'text-slate-200 group-hover:text-white'
-                                                }`}>
-                                                    {route.name}
-                                                </div>
-                                                <div className="text-xs text-slate-500 truncate mt-0.5">
-                                                    {route.type || 'Transport'} Route
-                                                </div>
-                                            </div>
-                                            {activeRoute?.uri === route.uri && (
-                                                <div className="w-2 h-2 rounded-full bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.8)] animate-pulse"></div>
-                                            )}
-                                        </button>
-                                    )})}
-                                </div>
-                            </div>
-                        ));
-                })()}
-                {routes.length === 0 && (
-                    <p className="text-slate-500 text-sm text-center py-4">Loading routes...</p>
-                )}
-            </div>
+        {/* Search Suggestions Dropdown */}
+        {stationSuggestions.length > 0 && (
+          <ul className="absolute z-50 left-0 right-0 mt-1 bg-slate-800 border border-slate-700 rounded-lg shadow-xl max-h-60 overflow-y-auto">
+            {stationSuggestions.map(s => (
+              <li 
+                key={s.uri} 
+                onClick={() => handleStationSelect(s)}
+                className="px-4 py-2.5 hover:bg-slate-700 cursor-pointer text-sm border-b border-slate-700/50 last:border-0 text-slate-200 flex items-center gap-2"
+              >
+                <svg className="w-4 h-4 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+                {s.name}
+              </li>
+            ))}
+          </ul>
         )}
       </div>
-      
-      <div className="p-4 bg-slate-800/80 border-t border-slate-700 text-center">
-        <p className="text-[10px] text-slate-500">
-            Powered by Apache Jena Fuseki & Google Gemini
-        </p>
+
+      {/* Settings Button */}
+      <div className="relative">
+        <button
+          onClick={() => setShowSettings(!showSettings)}
+          className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-700 transition-all"
+        >
+          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+            <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+          Settings
+        </button>
+
+        {/* Settings Dropdown */}
+        {showSettings && (
+          <div className="absolute right-0 mt-2 w-56 bg-slate-800 border border-slate-700 rounded-lg shadow-xl py-1 z-50">
+            {/* Transit Layer Toggle */}
+            <button 
+              onClick={onToggleTransitLayer}
+              className="w-full px-4 py-2.5 text-left text-sm text-slate-300 hover:bg-slate-700 transition-colors flex items-center justify-between"
+            >
+              <div className="flex items-center gap-2">
+                <svg className="w-4 h-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+                </svg>
+                <span>Transit Lines</span>
+              </div>
+              <div className={`w-8 h-4 rounded-full transition-colors relative ${showTransitLayer ? 'bg-emerald-500' : 'bg-slate-600'}`}>
+                <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white shadow transition-transform ${showTransitLayer ? 'translate-x-4' : 'translate-x-0.5'}`} />
+              </div>
+            </button>
+            
+            <div className="border-t border-slate-700 my-1" />
+            
+            <button className="w-full px-4 py-2 text-left text-sm text-slate-300 hover:bg-slate-700 transition-colors flex items-center gap-2">
+              <svg className="w-4 h-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+              </svg>
+              API Settings
+            </button>
+            <button className="w-full px-4 py-2 text-left text-sm text-slate-300 hover:bg-slate-700 transition-colors flex items-center gap-2">
+              <svg className="w-4 h-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              About
+            </button>
+          </div>
+        )}
       </div>
-    </div>
+    </header>
   );
 };
 
