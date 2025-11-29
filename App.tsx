@@ -120,22 +120,22 @@ const StationInfoPanel: React.FC<StationInfoPanelProps> = ({
   }, [agencyDistribution]);
 
   return (
-    <div className="absolute left-4 top-20 w-80 bg-slate-900/95 backdrop-blur-md border border-slate-700/50 rounded-xl shadow-2xl z-30 overflow-hidden animate-in slide-in-from-left duration-200">
+    <div className="absolute left-0 top-14 w-[500px] h-[calc(100vh-3.5rem)] bg-slate-900/95 backdrop-blur-md border-r border-slate-700/50 shadow-2xl z-30 overflow-hidden animate-in slide-in-from-left duration-200 flex flex-col">
       {/* Header */}
-      <div className="p-4 border-b border-slate-700/50 bg-slate-800/50">
+      <div className="p-6 border-b border-slate-700/50 bg-slate-800/50 shrink-0">
         <div className="flex justify-between items-start">
           <div className="flex-1 min-w-0">
-            <h3 className="font-bold text-lg text-white truncate">{station.name}</h3>
-            <div className="mt-1 text-xs text-slate-400 flex gap-3">
+            <h3 className="font-bold text-2xl text-white truncate">{station.name}</h3>
+            <div className="mt-2 text-sm text-slate-400 flex gap-4">
               <span>Lat: {station.lat.toFixed(4)}</span>
               <span>Lng: {station.lng.toFixed(4)}</span>
             </div>
           </div>
           <button 
             onClick={onClose} 
-            className="text-slate-400 hover:text-white p-1 hover:bg-slate-700 rounded transition-colors"
+            className="text-slate-400 hover:text-white p-2 hover:bg-slate-700 rounded-lg transition-colors"
           >
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+            <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
@@ -143,10 +143,10 @@ const StationInfoPanel: React.FC<StationInfoPanelProps> = ({
       </div>
 
       {/* Content */}
-      <div className="max-h-[60vh] overflow-y-auto">
+      <div className="flex-1 overflow-y-auto">
         {/* Routes at this station */}
-        <div className="p-4 border-b border-slate-700/50">
-          <h4 className="text-xs font-semibold text-slate-400 mb-3 uppercase tracking-wider">Routes at this station</h4>
+        <div className="p-6 border-b border-slate-700/50">
+          <h4 className="text-sm font-bold text-slate-400 mb-4 uppercase tracking-wider">Routes at this station</h4>
           
           {stationRoutes.length > 0 ? (
             Object.entries(groupedRoutes)
@@ -156,11 +156,11 @@ const StationInfoPanel: React.FC<StationInfoPanelProps> = ({
                 return a.localeCompare(b);
               })
               .map(([type, typeRoutes]) => (
-                <div key={type} className="mb-3 last:mb-0">
-                  <h5 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                <div key={type} className="mb-5 last:mb-0">
+                  <h5 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
                     {type}
                   </h5>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-2">
                     {(typeRoutes as Route[]).map(route => {
                       const isICE = route.shortName.startsWith('ICE');
                       const bgColor = isICE ? '#ef4444' : (route.color || '#3b82f6');
@@ -170,13 +170,13 @@ const StationInfoPanel: React.FC<StationInfoPanelProps> = ({
                         <button 
                           key={route.uri}
                           onClick={() => onSelectRoute(route)}
-                          className="px-2 py-1 rounded text-xs font-bold text-white hover:opacity-80 transition-opacity shadow-sm flex items-center justify-center gap-1"
+                          className="px-3 py-1.5 rounded-md text-sm font-bold text-white hover:opacity-80 transition-opacity shadow-sm flex items-center justify-center gap-1.5"
                           style={{ backgroundColor: bgColor, color: route.textColor || '#fff' }}
                           title={route.name}
                         >
                           {isICE ? (
                             <>
-                              <img src="/ice_logo.png" alt="ICE" className="h-3 w-auto object-contain invert brightness-0" />
+                              <img src="/ice_logo.png" alt="ICE" className="h-4 w-auto object-contain invert brightness-0" />
                               <span>{iceNumber}</span>
                             </>
                           ) : (
@@ -189,45 +189,48 @@ const StationInfoPanel: React.FC<StationInfoPanelProps> = ({
                 </div>
               ))
           ) : (
-            <span className="text-xs text-slate-500">Loading routes...</span>
+            <span className="text-sm text-slate-500">Loading routes...</span>
           )}
         </div>
 
         {/* Agency Distribution Chart */}
         {pieSegments.length > 0 && (
-          <div className="p-4 border-b border-slate-700/50">
-            <h4 className="text-xs font-semibold text-slate-400 mb-3 uppercase tracking-wider">Agency Distribution</h4>
-            <div className="flex gap-4 items-center">
+          <div className="p-6 border-b border-slate-700/50">
+            <h4 className="text-sm font-bold text-slate-400 mb-6 uppercase tracking-wider">Agency Distribution</h4>
+            <div className="flex flex-col items-center gap-6">
               {/* Chart */}
-              <div className="relative w-20 h-20 flex-shrink-0">
+              <div className="relative w-48 h-48 flex-shrink-0">
                 <svg viewBox="-1 -1 2 2" className="w-full h-full transform -rotate-90">
                   {pieSegments.length === 1 ? (
                      <circle cx="0" cy="0" r="1" fill={pieSegments[0].color} />
                   ) : (
                     pieSegments.map((segment, i) => (
-                      <path key={i} d={segment.pathData} fill={segment.color} stroke="rgba(15, 23, 42, 0.95)" strokeWidth="0.05" />
+                      <path key={i} d={segment.pathData} fill={segment.color} stroke="rgba(15, 23, 42, 0.95)" strokeWidth="0.02" />
                     ))
                   )}
                 </svg>
                 {/* Donut Hole */}
-                <div className="absolute inset-0 m-auto w-10 h-10 bg-slate-900/95 rounded-full flex items-center justify-center">
-                  <span className="text-[10px] font-bold text-slate-400">{agencyDistribution.length}</span>
+                <div className="absolute inset-0 m-auto w-24 h-24 bg-slate-900/95 rounded-full flex items-center justify-center shadow-inner">
+                  <div className="text-center">
+                    <span className="block text-2xl font-bold text-white">{agencyDistribution.length}</span>
+                    <span className="text-[10px] text-slate-500 uppercase tracking-wider">Agencies</span>
+                  </div>
                 </div>
               </div>
               
               {/* Legend */}
-              <div className="flex-1 min-w-0 overflow-hidden">
-                <div className="flex flex-col gap-1">
-                  {pieSegments.slice(0, 4).map((segment, i) => (
-                    <div key={i} className="flex items-center gap-2 text-[10px] text-slate-300">
-                      <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: segment.color }} />
-                      <span className="truncate flex-1" title={segment.name}>{segment.name}</span>
-                      <span className="text-slate-500">{Math.round(segment.percentage)}%</span>
+              <div className="w-full">
+                <div className="grid grid-cols-1 gap-2">
+                  {pieSegments.slice(0, 6).map((segment, i) => (
+                    <div key={i} className="flex items-center gap-3 text-sm text-slate-300 bg-slate-800/30 p-2 rounded border border-slate-700/30">
+                      <span className="w-3 h-3 rounded-full flex-shrink-0 shadow-sm" style={{ backgroundColor: segment.color }} />
+                      <span className="truncate flex-1 font-medium" title={segment.name}>{segment.name}</span>
+                      <span className="text-slate-400 font-mono">{Math.round(segment.percentage)}%</span>
                     </div>
                   ))}
-                  {pieSegments.length > 4 && (
-                    <div className="text-[10px] text-slate-500 pl-4 italic">
-                      + {pieSegments.length - 4} more...
+                  {pieSegments.length > 6 && (
+                    <div className="text-xs text-slate-500 text-center italic mt-2">
+                      + {pieSegments.length - 6} more agencies...
                     </div>
                   )}
                 </div>
@@ -237,40 +240,40 @@ const StationInfoPanel: React.FC<StationInfoPanelProps> = ({
         )}
 
         {/* Live Departures */}
-        <div className="p-4">
-          <div className="flex justify-between items-center mb-3">
-            <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Live Departures</h4>
-            {loadingDepartures && <span className="text-[10px] text-emerald-400 animate-pulse">Updating...</span>}
+        <div className="p-6">
+          <div className="flex justify-between items-center mb-4">
+            <h4 className="text-sm font-bold text-slate-400 uppercase tracking-wider">Live Departures</h4>
+            {loadingDepartures && <span className="text-xs text-emerald-400 animate-pulse font-medium">Updating...</span>}
           </div>
           
-          <div className="space-y-2">
-            {departures.length > 0 ? departures.slice(0, 8).map((dep, idx) => (
-              <div key={idx} className="flex justify-between items-center text-sm bg-slate-800/50 p-2 rounded-lg border border-slate-700/50">
-                <div className="flex items-center gap-2 overflow-hidden">
-                  <span className="font-bold text-white bg-slate-700 px-1.5 py-0.5 rounded text-xs min-w-[2.5em] text-center">
+          <div className="space-y-3">
+            {departures.length > 0 ? departures.slice(0, 10).map((dep, idx) => (
+              <div key={idx} className="flex justify-between items-center text-sm bg-slate-800/50 p-3 rounded-lg border border-slate-700/50 hover:bg-slate-800 transition-colors">
+                <div className="flex items-center gap-3 overflow-hidden">
+                  <span className="font-bold text-white bg-slate-700 px-2 py-1 rounded text-sm min-w-[3em] text-center shadow-sm">
                     {dep.line}
                   </span>
-                  <span className="text-slate-300 truncate text-xs" title={dep.direction}>
+                  <span className="text-slate-300 truncate font-medium" title={dep.direction}>
                     {dep.direction}
                   </span>
                 </div>
-                <div className="text-right min-w-[60px]">
-                  <div className="text-white font-mono text-xs">{formatTime(dep.time)}</div>
+                <div className="text-right min-w-[70px]">
+                  <div className="text-white font-mono text-sm">{formatTime(dep.time)}</div>
                   {dep.delay !== 0 && (
-                    <div className={`text-[10px] font-bold ${getDelayColor(dep.delay)}`}>
+                    <div className={`text-xs font-bold mt-0.5 ${getDelayColor(dep.delay)}`}>
                       {dep.delay > 0 ? `+${dep.delay}` : dep.delay} min
                     </div>
                   )}
                 </div>
               </div>
             )) : (
-              <div className="text-xs text-slate-500 text-center py-2">
+              <div className="text-sm text-slate-500 text-center py-4 bg-slate-800/30 rounded-lg border border-slate-700/30 border-dashed">
                 {loadingDepartures ? 'Loading live data...' : 'No departures found'}
               </div>
             )}
           </div>
           
-          <div className="mt-3 text-[10px] text-slate-600 text-center">
+          <div className="mt-6 text-xs text-slate-600 text-center">
             Data provided by Deutsche Bahn API
           </div>
         </div>
@@ -318,18 +321,18 @@ const MapLegend: React.FC<{ vehicles: LiveVehicle[] }> = ({ vehicles }) => {
   });
 
   return (
-    <div className="absolute bottom-6 right-6 bg-slate-900/90 backdrop-blur-md border border-slate-700/50 rounded-lg px-4 py-3 z-20 shadow-xl">
-      <h4 className="text-xs font-semibold text-slate-400 mb-2 uppercase tracking-wider">Legend</h4>
-      <div className="space-y-1.5">
+    <div className="absolute bottom-20 right-8 bg-slate-900/95 backdrop-blur-md border border-slate-700/50 rounded-xl px-6 py-5 z-20 shadow-2xl">
+      <h4 className="text-sm font-bold text-slate-400 mb-4 uppercase tracking-wider">Legend</h4>
+      <div className="space-y-3">
         {sortedTypes.map((type) => {
           const config = VEHICLE_TYPE_CONFIG[type] || { label: type, color: '#6B7280' };
           return (
-            <div key={type} className="flex items-center gap-2">
+            <div key={type} className="flex items-center gap-3">
               <div 
-                className="w-3 h-3 rounded-full" 
+                className="w-4 h-4 rounded-full shadow-sm" 
                 style={{ backgroundColor: config.color }}
               />
-              <span className="text-sm text-white">{config.label}</span>
+              <span className="text-base font-medium text-white">{config.label}</span>
             </div>
           );
         })}

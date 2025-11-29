@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+﻿import React, { useEffect, useState, useMemo } from 'react';
 import { APIProvider, Map, AdvancedMarker, Pin, useMap, useMapsLibrary } from '@vis.gl/react-google-maps';
 import { Station, Route, LiveVehicle, RouteGeometry } from '../types';
 
@@ -320,9 +320,48 @@ const TransitLayerControl = ({ enabled }: { enabled: boolean }) => {
   return null;
 };
 
-const TransportMap: React.FC<TransportMapProps> = ({ 
-  stations, 
-  activeRoute, 
+function MapZoomControls() {
+  const map = useMap();
+
+  const handleZoomIn = () => {
+    if (map) {
+      map.setZoom((map.getZoom() || 0) + 1);
+    }
+  };
+
+  const handleZoomOut = () => {
+    if (map) {
+      map.setZoom((map.getZoom() || 0) - 1);
+    }
+  };
+
+  return (
+    <div className="absolute bottom-6 right-8 flex flex-row bg-slate-900/95 backdrop-blur-md border border-slate-700/50 rounded-lg shadow-2xl overflow-hidden z-20">
+      <button
+        onClick={handleZoomOut}
+        className="p-3 text-slate-400 hover:text-white hover:bg-slate-800 transition-colors border-r border-slate-700/50"
+        title="Zoom Out"
+      >
+        <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M20 12H4" />
+        </svg>
+      </button>
+      <button
+        onClick={handleZoomIn}
+        className="p-3 text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+        title="Zoom In"
+      >
+        <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
+const TransportMap: React.FC<TransportMapProps> = ({
+  stations,
+  activeRoute,
   routePath,
   routeGeometry,
   vehicles, 
@@ -405,28 +444,15 @@ const TransportMap: React.FC<TransportMapProps> = ({
             setBounds(ev.detail.bounds);
             if (onMapChange) onMapChange(ev.detail.bounds, zoom);
         }}
-        mapId="DEMO_MAP_ID" // Required for Advanced Markers
+        mapId={'92c409df193064a7fde7fc41'}
         className="w-full h-full"
+        disableDefaultUI={true}
         options={{
             disableDefaultUI: true,
-            zoomControl: true,
-            styles: [
-                { elementType: "geometry", stylers: [{ color: "#242f3e" }] },
-                { elementType: "labels.text.stroke", stylers: [{ color: "#242f3e" }] },
-                { elementType: "labels.text.fill", stylers: [{ color: "#746855" }] },
-                {
-                  featureType: "transit",
-                  elementType: "geometry",
-                  stylers: [{ color: "#2f3948" }],
-                },
-                {
-                  featureType: "poi",
-                  elementType: "labels",
-                  stylers: [{ visibility: "off" }],
-                },
-              ]
+            zoomControl: false,
         }}
       >
+        <MapZoomControls />
         {/* Transit Layer */}
         <TransitLayerControl enabled={showTransitLayer} />
 
@@ -450,9 +476,16 @@ const TransportMap: React.FC<TransportMapProps> = ({
           >
             <div className={`
                 group relative flex items-center justify-center 
-                ${selectedStation?.uri === station.uri ? 'w-6 h-6 bg-red-500 border-white border-2 shadow-xl animate-bounce' : 
-                  activeRoute ? 'w-2 h-2 bg-white border-gray-500' : 'w-3 h-3 bg-white border-gray-500'} 
-                rounded-full hover:scale-150 transition-transform cursor-pointer
+                ${selectedStation?.uri === station.uri ? 'w-8 h-8 bg-red-500 border-black border-2 shadow-xl animate-bounce' : 
+                  activeRoute ? 'w-2 h-2 bg-white border-gray-500 rounded-sm' : 
+                  `rounded-sm transition-all duration-300 ${
+                    (station.importance || 0) > 40 ? 'w-6 h-6 bg-blue-500 border-2 border-black shadow-lg z-10' :
+                    (station.importance || 0) >= 20 ? 'w-5 h-5 bg-purple-500 border-2 border-black shadow-md z-10' :
+                    (station.importance || 0) >= 10 ? 'w-4 h-4 bg-yellow-200 border-2 border-black shadow-md z-10':
+                    'w-3 h-3 bg-white border-2 border-black opacity-80'
+                  }`
+                } 
+                hover:scale-125 hover:z-50 cursor-pointer
             `}>
                 <div className="absolute bottom-full mb-2 hidden group-hover:block bg-black text-white text-xs px-2 py-1 rounded whitespace-nowrap z-50">
                     {station.name}
